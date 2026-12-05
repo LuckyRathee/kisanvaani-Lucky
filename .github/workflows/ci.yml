@@ -1,0 +1,71 @@
+# Runs on every push and pull request. No API keys needed: nothing here calls a model.
+# A failing safety test fails the build.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  safety:
+    name: Safety rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest fastapi==0.115.6 httpx==0.28.1
+      - name: Safety tests (banned chemicals, doses, spray rule, answer checks)
+        working-directory: services/safety
+        run: pytest -v
+
+  data:
+    name: Data checks and privacy
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: ci-postgres
+          POSTGRES_DB: kisanvaani
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://postgres:ci-postgres@localhost:5432/kisanvaani
+      APP_DATABASE_URL: postgresql://kv_app:ci-app@localhost:5432/kisanvaani
+      APP_DB_PASSWORD: ci-app
+      APP_NOW: "2026-12-01T21:30:00+05:30"
+      DATA_DIR: ${{ github.workspace }}/data-pack
+      SCHEMA_FILE: ${{ github.workspace }}/db/schema.sql
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest "psycopg[binary]==3.2.3"
+      - name: Data check tests
+        working-directory: services/loader
+        run: pytest -v
+      - name: Load the data pack into Postgres
+        working-directory: services/loader
+        run: python -m loader.main
+      - name: Privacy tests (row-level security, as the app's own role)
+        working-directory: services/data-api
+        run: pytest -v
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pipx run ruff check services --select E9,F
+
+  build:
+    name: Docker build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env
+      - run: docker compose build
