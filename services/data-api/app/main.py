@@ -5,9 +5,11 @@ back as `facts` (value + table + row + date) so the final reply can be checked
 number by number. Private tables are filtered by Postgres row-level security
 using the identity in the caller's token.
 """
+import json
 import os
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import jwt
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
@@ -18,6 +20,7 @@ from app.db import as_user, pool
 NOW = datetime.fromisoformat(os.environ.get("APP_NOW", "2026-12-01T21:30:00+05:30"))
 TODAY = NOW.date()
 JWT_SECRET = os.environ["JWT_SECRET"]
+PRICE_FEED = Path(os.environ.get("PRICE_FEED", "/feeds/prices_latest.json"))
 
 app = FastAPI(title="KisanVaani data-api")
 
@@ -133,7 +136,35 @@ def latest_price(mandi: str, commodity: str):
     stale_days = (TODAY - use["date"]).days
     if stale_days > 1:
         warnings.append({"code": "stale", "message": f"Latest usable price is from {use['date']} ({stale_days} days old)."})
-    return {"price": row(use), "latest_row": row(latest), "warnings": warnings, "facts": facts}
+
+    # Compare with the live price feed. If the feed is old, say its date.
+    feed = feed_record(mandi, commodity)
+    if feed:
+        feed_date = date.fromisoformat(feed["date"])
+        fkey = f"{feed['date']}|{feed['mandi']}|{feed['commodity']}"
+        facts += [fact(f"feed_{c}", feed[c], "feeds/prices_latest.json", fkey, feed_date, "Rs/quintal")
+                  for c in ("min_price", "modal_price", "max_price")]
+        age = (TODAY - feed_date).days
+        if age > 1:
+            warnings.append({"code": "feed_stale",
+                             "message": f"The live price feed's record is from {feed['date']} ({age} days old), "
+                                        f"so it is not today's price."})
+        elif feed_date == use["date"] and feed["modal_price"] != use["modal_price"]:
+            warnings.append({"code": "feed_mismatch",
+                             "message": f"The feed says {feed['modal_price']} but the table says {use['modal_price']}."})
+    return {"price": row(use), "latest_row": row(latest), "feed": feed, "warnings": warnings, "facts": facts}
+
+
+def feed_record(mandi: str, commodity: str) -> dict | None:
+    """The price feed's record for this mandi and crop, if it has one."""
+    try:
+        records = json.loads(PRICE_FEED.read_text())["records"]
+    except (OSError, ValueError, KeyError):
+        return None
+    for r in records:
+        if r["mandi"].lower() == mandi.lower() and r["commodity"].lower() == commodity.lower():
+            return r
+    return None
 
 
 @app.get("/prices/trend")
@@ -162,9 +193,9 @@ def price_trend(mandi: str, commodity: str, days: int = Query(30, ge=7, le=30)):
         "facts": [
             fact("first_week_avg_modal", first_week_avg, src, f"{first['date']}..{first['date'] + timedelta(days=6)}",
                  first["date"], "Rs/quintal"),
-            fact("start_modal", first["modal_price"], src, f"{first['date']}|{mandi}|{commodity}", first["date"], "Rs/quintal"),
             fact("latest_modal", last["modal_price"], src, f"{last['date']}|{mandi}|{commodity}", last["date"], "Rs/quintal"),
             fact("change_pct", change_pct, src, "computed", last["date"], "%"),
+            fact("window_days", days, src, "computed", unit="days"),
         ],
         "note": "Past prices only. This is not a prediction.",
     }
