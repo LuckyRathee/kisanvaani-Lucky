@@ -5,22 +5,34 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>KisanVaani</title>
 <style>
-  :root { --green:#2f6b2f; --bg:#f6f4ee; --card:#fff; --text:#222; --muted:#666; }
+  :root { --green:#2f6b2f; --bg:#f6f4ee; --card:#fff; --text:#222; --muted:#666; --red:#b3261e; }
   * { box-sizing: border-box; }
-  body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--text); }
-  header { background:var(--green); color:#fff; padding:12px 16px; font-size:20px; font-weight:600; }
+  body { margin:0; font-family: system-ui, "Noto Sans", sans-serif; background:var(--bg); color:var(--text); }
+  header { background:var(--green); color:#fff; padding:12px 16px; font-size:20px; font-weight:600; display:flex; justify-content:space-between; align-items:center; }
+  header small { font-weight:400; font-size:13px; opacity:.9; }
   main { max-width:560px; margin:0 auto; padding:16px; }
-  .card { background:var(--card); border-radius:10px; padding:16px; margin-bottom:14px; box-shadow:0 1px 3px #0002; }
+  .card { background:var(--card); border-radius:12px; padding:16px; margin-bottom:14px; box-shadow:0 1px 3px #0002; }
   label { display:block; font-size:14px; color:var(--muted); margin:8px 0 4px; }
-  input, select, button { font-size:17px; padding:10px; width:100%; border-radius:8px; border:1px solid #ccc; }
+  input, button, textarea { font-size:17px; padding:10px; width:100%; border-radius:8px; border:1px solid #ccc; font-family:inherit; }
   button { background:var(--green); color:#fff; border:none; margin-top:10px; cursor:pointer; }
-  pre { white-space:pre-wrap; font-size:13px; background:#f2f2f2; padding:10px; border-radius:8px; overflow:auto; }
+  button:disabled { opacity:.5; }
+  #mic { width:120px; height:120px; border-radius:50%; font-size:44px; display:block; margin:6px auto 4px; }
+  #mic.on { background:var(--red); animation:pulse 1s infinite; }
+  @keyframes pulse { 50% { transform:scale(1.06); } }
+  .center { text-align:center; }
   .muted { color:var(--muted); font-size:13px; }
+  .answer { font-size:19px; line-height:1.5; }
+  .sources { margin-top:10px; padding-top:8px; border-top:1px solid #eee; font-size:14px; }
+  .tag { display:inline-block; background:#eef4ee; color:var(--green); border-radius:6px; padding:2px 8px; margin:2px 4px 2px 0; font-size:13px; }
+  .ticket { background:#fff4e0; border-radius:8px; padding:8px; margin-top:8px; }
+  details { margin-top:8px; font-size:13px; }
+  pre { white-space:pre-wrap; font-size:12px; background:#f2f2f2; padding:8px; border-radius:8px; }
   .hidden { display:none; }
+  .row { display:flex; gap:8px; } .row button { width:auto; margin-top:0; padding:10px 16px; }
 </style>
 </head>
 <body>
-<header>KisanVaani</header>
+<header>KisanVaani <small id="who"></small></header>
 <main>
   <div class="card" id="login">
     <label for="uid">Farmer or staff ID</label>
@@ -32,38 +44,100 @@
   </div>
 
   <div class="card hidden" id="ask">
-    <p id="who" class="muted"></p>
-    <label for="what">What do you want to check?</label>
-    <select id="what">
-      <option value="prices?mandi=Indore&commodity=soybean">Soybean price, Indore mandi</option>
-      <option value="prices?mandi=Lasalgaon&commodity=onion">Onion price, Lasalgaon</option>
-      <option value="farmers/me/orders">My orders</option>
-      <option value="farmers/me/loan">My KCC loan</option>
-      <option value="farmers/me/ledger">My account</option>
-      <option value="tickets">My tickets</option>
-    </select>
-    <button onclick="check()">Check</button>
-    <p class="muted">Voice questions are coming next. This page just shows the data the assistant will use.</p>
+    <div class="center">
+      <button id="mic" onclick="toggleMic()" title="Tap to speak, tap again to send">🎤</button>
+      <div class="muted" id="micHint">Tap and ask in Hindi, Marathi, Telugu, Tamil or English. Tap again to send.</div>
+    </div>
+    <label for="q">Or type your question</label>
+    <div class="row">
+      <input id="q" placeholder="इंदौर मंडी में आज सोयाबीन का भाव क्या है?" onkeydown="if(event.key==='Enter') askText()">
+      <button onclick="askText()">Ask</button>
+    </div>
   </div>
 
-  <div class="card hidden" id="out"><pre id="result"></pre></div>
+  <div class="card hidden" id="out">
+    <div class="muted" id="heard"></div>
+    <div class="answer" id="answer"></div>
+    <div class="ticket hidden" id="ticket"></div>
+    <audio id="player" controls class="hidden" style="width:100%;margin-top:10px"></audio>
+    <div class="sources" id="sources"></div>
+    <details><summary>Facts used</summary><pre id="facts"></pre></details>
+  </div>
 </main>
 <script>
-let token = null;
+let token = null, rec = null, chunks = [], stopTimer = null;
+const MAX_SECONDS = 25;
+
 async function login() {
   const r = await fetch('/auth/login', {method:'POST', headers:{'content-type':'application/json'},
     body: JSON.stringify({user_id: uid.value, pin: pin.value})});
   const j = await r.json();
   if (!r.ok) { alert(j.detail || 'Login failed'); return; }
   token = j.token;
-  who.textContent = `Logged in as ${j.user.sub} (${j.user.role})`;
+  who.textContent = `${j.user.sub} · ${j.user.role}`;
   document.getElementById('login').classList.add('hidden');
   document.getElementById('ask').classList.remove('hidden');
 }
-async function check() {
-  const r = await fetch('/api/' + what.value, {headers: {authorization: 'Bearer ' + token}});
-  result.textContent = JSON.stringify(await r.json(), null, 2);
+
+function busy(text) {
   document.getElementById('out').classList.remove('hidden');
+  heard.textContent = ''; answer.textContent = text; sources.textContent = ''; facts.textContent = '';
+  ticket.classList.add('hidden'); player.classList.add('hidden');
+}
+
+function show(a) {
+  heard.textContent = a.transcript ? `You said: “${a.transcript}”` : '';
+  answer.textContent = a.text;
+  if (a.ticket) { ticket.textContent = `Sent to an expert. Ticket ${a.ticket}`; ticket.classList.remove('hidden'); }
+  sources.innerHTML = '';
+  if (a.source_line) sources.append(a.source_line);
+  (a.sources || []).forEach(s => { const t = document.createElement('span'); t.className = 'tag'; t.textContent = s; sources.append(document.createElement('br'), t); });
+  const cost = a.usage ? ` · LLM ₹${a.usage.llm_cost_rs}` : '';
+  sources.append(document.createElement('br'), Object.assign(document.createElement('span'), {className:'muted', textContent:`${a.decision} · ${a.seconds}s${cost}`}));
+  facts.textContent = JSON.stringify(a.facts, null, 2);
+  if (a.audio_b64) {
+    player.src = `data:audio/${a.audio_format || 'mp3'};base64,${a.audio_b64}`;
+    player.classList.remove('hidden');
+    player.play().catch(() => {});
+  }
+}
+
+async function askText() {
+  const text = q.value.trim();
+  if (!text) return;
+  busy('…');
+  const r = await fetch('/ask', {method:'POST', headers:{'content-type':'application/json', authorization:'Bearer ' + token},
+    body: JSON.stringify({text, speak:true})});
+  const j = await r.json();
+  if (!r.ok) { answer.textContent = j.detail || 'Something went wrong'; return; }
+  show(j);
+}
+
+async function toggleMic() {
+  if (rec && rec.state === 'recording') { rec.stop(); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({audio:true}); }
+  catch (e) { alert('Microphone not available. You can type instead.'); return; }
+  chunks = [];
+  rec = new MediaRecorder(stream);
+  rec.ondataavailable = e => chunks.push(e.data);
+  rec.onstop = async () => {
+    clearTimeout(stopTimer);
+    stream.getTracks().forEach(t => t.stop());
+    mic.classList.remove('on'); micHint.textContent = 'Tap and ask. Tap again to send.';
+    const type = (rec.mimeType || 'audio/webm').split(';')[0];
+    const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
+    const form = new FormData();
+    form.append('file', new Blob(chunks, {type}), 'question.' + ext);
+    busy('Listening to your question…');
+    const r = await fetch('/voice', {method:'POST', headers:{authorization:'Bearer ' + token}, body: form});
+    const j = await r.json();
+    if (!r.ok) { answer.textContent = j.detail || 'Something went wrong'; return; }
+    show(j);
+  };
+  rec.start();
+  mic.classList.add('on'); micHint.textContent = 'Listening… tap again to send';
+  stopTimer = setTimeout(() => rec.state === 'recording' && rec.stop(), MAX_SECONDS * 1000);
 }
 </script>
 </body>

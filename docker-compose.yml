@@ -34,9 +34,43 @@ services:
       DATABASE_URL: postgresql://kv_app:${APP_DB_PASSWORD}@postgres:5432/kisanvaani
       JWT_SECRET: ${JWT_SECRET}
       APP_NOW: ${APP_NOW}
+    volumes:
+      - ./data-pack/feeds:/feeds:ro
     depends_on:
       loader:
         condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      retries: 20
+
+  safety:
+    build: ./services/safety
+    environment:
+      DATA_API_URL: http://data-api:8000
+    depends_on:
+      data-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      retries: 20
+
+  speech:
+    build: ./services/speech
+    environment:
+      SARVAM_API_KEY: ${SARVAM_API_KEY}
+
+  orchestrator:
+    build: ./services/orchestrator
+    environment:
+      SARVAM_API_KEY: ${SARVAM_API_KEY}
+      JWT_SECRET: ${JWT_SECRET}
+      DATA_API_URL: http://data-api:8000
+      SAFETY_URL: http://safety:8000
+    depends_on:
+      safety:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 5s
@@ -46,13 +80,17 @@ services:
     build: ./services/gateway
     environment:
       DATA_API_URL: http://data-api:8000
+      ORCHESTRATOR_URL: http://orchestrator:8000
+      SPEECH_URL: http://speech:8000
       JWT_SECRET: ${JWT_SECRET}
       DEMO_PIN: ${DEMO_PIN}
     ports:
       - "8080:8000"
     depends_on:
-      data-api:
+      orchestrator:
         condition: service_healthy
+      speech:
+        condition: service_started
 
 volumes:
   pgdata:

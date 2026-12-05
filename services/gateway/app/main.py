@@ -1,6 +1,8 @@
 """gateway: the only service the browser talks to.
 
 - POST /auth/login   farmer or staff ID + demo PIN -> signed token
+- POST /ask          typed question -> answer (and audio if speak=true)
+- POST /voice        recorded question -> transcript, answer, audio
 - GET  /api/...      forwarded to data-api with the caller's token
 - GET  /             the web page
 Internal routes on other services are never forwarded.
@@ -13,11 +15,13 @@ from pathlib import Path
 
 import httpx
 import jwt
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 DATA_API = os.environ.get("DATA_API_URL", "http://data-api:8000")
+ORCHESTRATOR = os.environ.get("ORCHESTRATOR_URL", "http://orchestrator:8000")
+SPEECH = os.environ.get("SPEECH_URL", "http://speech:8000")
 JWT_SECRET = os.environ["JWT_SECRET"]
 DEMO_PIN = os.environ.get("DEMO_PIN", "1234")
 TOKEN_HOURS = 12
@@ -28,6 +32,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s
 
 app = FastAPI(title="KisanVaani gateway")
 client = httpx.AsyncClient(base_url=DATA_API, timeout=10)
+slow = httpx.AsyncClient(timeout=90)      # LLM + speech calls take longer
 
 
 def mask(text: str) -> str:
@@ -76,6 +81,61 @@ async def forward(path: str, request: Request):
     r = await client.get(f"/{path}", params=request.query_params, headers=headers)
     log.info(mask(f"GET /{path} -> {r.status_code}"))
     return JSONResponse(r.json(), status_code=r.status_code)
+
+
+class Question(BaseModel):
+    text: str
+    lang: str | None = None
+    speak: bool = False
+
+
+def auth_header(request: Request) -> dict:
+    auth = request.headers.get("authorization")
+    if not auth:
+        raise HTTPException(401, "login required")
+    return {"authorization": auth}
+
+
+async def ask_orchestrator(text: str, lang: str | None, headers: dict) -> dict:
+    r = await slow.post(f"{ORCHESTRATOR}/ask", json={"text": text, "lang": lang}, headers=headers)
+    if r.status_code != 200:
+        raise HTTPException(r.status_code, r.json().get("detail", "could not answer"))
+    return r.json()
+
+
+async def speak(answer: dict) -> None:
+    """Adds audio to the answer. If speech fails, the text is still shown."""
+    try:
+        r = await slow.post(f"{SPEECH}/tts", json={"text": answer["spoken"], "lang": answer["lang"]})
+        r.raise_for_status()
+        answer["audio_b64"], answer["audio_format"] = r.json()["audio_b64"], r.json()["format"]
+    except httpx.HTTPError as e:
+        log.warning("tts failed: %s", e)
+        answer["audio_b64"] = None
+
+
+@app.post("/ask")
+async def ask(q: Question, request: Request):
+    answer = await ask_orchestrator(q.text, q.lang, auth_header(request))
+    if q.speak:
+        await speak(answer)
+    return answer
+
+
+@app.post("/voice")
+async def voice(request: Request, file: UploadFile = File(...), lang: str | None = Form(None)):
+    headers = auth_header(request)
+    audio = await file.read()
+    r = await slow.post(f"{SPEECH}/stt", files={"file": (file.filename or "q.webm", audio, file.content_type or "audio/webm")})
+    if r.status_code != 200:
+        raise HTTPException(502, "couldn't understand the recording, please try again or type")
+    heard = r.json()
+    if not heard["transcript"].strip():
+        raise HTTPException(422, "didn't catch that, please try again")
+    answer = await ask_orchestrator(heard["transcript"], lang or heard["lang"], headers)
+    answer["transcript"] = heard["transcript"]
+    await speak(answer)
+    return answer
 
 
 @app.get("/")
