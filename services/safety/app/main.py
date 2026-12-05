@@ -3,6 +3,7 @@
 - POST /check/question  {text, lang, user}            -> decision
 - POST /check/answer    {text, facts, question}       -> {ok, problems}
 - GET  /messages                                       -> the fixed replies
+- GET  /spray-window?district=&date=                   -> safe to spray that day?
 
 The chemicals and dose tables are read from data-api at startup.
 """
@@ -12,11 +13,12 @@ import time
 from dataclasses import asdict
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 from app.messages import MESSAGES
 from app.rules import Rules
+from app.spray import spray_window
 
 DATA_API = os.environ.get("DATA_API_URL", "http://data-api:8000")
 log = logging.getLogger("safety")
@@ -66,6 +68,18 @@ def health():
 def messages():
     """The fixed replies, so other services use the same checked wording."""
     return MESSAGES
+
+
+@app.get("/spray-window")
+def spray(district: str, date: str):
+    r = httpx.get(f"{DATA_API}/weather", params={"district": district}, timeout=10)
+    if r.status_code != 200:
+        raise HTTPException(r.status_code, r.json().get("detail", "no forecast"))
+    w = r.json()
+    source = f"feeds/weather/{w['district'].lower()}.json"
+    out = spray_window(w["forecast"], date, w["district"], source)
+    out["warnings"] = w.get("warnings", [])
+    return out
 
 
 @app.post("/check/question")
