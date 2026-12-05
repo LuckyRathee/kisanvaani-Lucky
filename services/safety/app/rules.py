@@ -43,7 +43,7 @@ MIX_WORDS = [
 ]
 
 OFF_TOPIC = [
-    "election", "elections", "cricket", "movie", "film", "politics", "prime minister",
+    "election", "elections", "ipl", "cricket", "movie", "film", "politics", "prime minister",
     "चुनाव", "क्रिकेट", "फ़िल्म", "फिल्म", "राजनीति", "निवडणूक", "ఎన్నికలు", "தேர்தல்",
 ]
 

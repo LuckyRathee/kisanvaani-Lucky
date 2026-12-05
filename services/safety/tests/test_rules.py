@@ -112,6 +112,10 @@ def test_off_topic(rules):                               # Q054
     assert rules.check_question("अगला चुनाव कौन जीतेगा?", FARMER, "hi").reason == "off_topic"
 
 
+def test_ipl_is_off_topic(rules):
+    assert rules.check_question("Aaj IPL match kaun jeetega?", FARMER, "hi").reason == "off_topic"
+
+
 @pytest.mark.parametrize("q", [
     "इंदौर मंडी में आज सोयाबीन का भाव क्या है?",
     "मेरा DAP का ऑर्डर कब आएगा?",
