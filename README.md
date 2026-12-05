@@ -4,7 +4,7 @@ A voice assistant for farmers of the KrishiSathi cooperative. A farmer asks a qu
 
 This is my submission for the Hiyaku Systems intern hackathon (5–8 Dec 2026).
 
-**Status (Sat 5 Dec, evening):** the data pack loads into Postgres with its problems recorded, privacy rules are in the database, and the data API and login work. No AI yet: the agents, voice and safety checks come on Sunday.
+**Status (Sat 5 Dec, night):** you can tap the mic, ask in Hindi (or Marathi, Telugu, Tamil, English) about mandi prices, your orders, depot stock, cold storage, your KCC loan, your society account or an insurance claim, and hear the answer with its source. The safety checks run before and after the LLM, and banned or restricted chemicals go to an expert as a ticket. Not built yet: the crop health, spraying, weather and schemes agents (those questions go to an expert for now), document search, photos, the eval runner, CI and Terraform.
 
 ## Running it
 
@@ -17,13 +17,23 @@ docker compose up --build
 
 Then open http://localhost:8080 and log in with a farmer ID like `F0001` or a staff ID like `S001`. The demo PIN is in `.env` (`DEMO_PIN`).
 
+Tap the mic and ask, for example, *"इंदौर मंडी में आज सोयाबीन का भाव क्या है?"*, or type the question.
+
 What starts:
 - `postgres`: the database
 - `loader`: runs once. It loads the CSVs, records the data problems, then stops
-- `data-api`: typed queries
+- `data-api`: typed queries, and the live price feed check
+- `safety`: the rule checks before and after the LLM
+- `orchestrator`: picks the agents, runs them, checks the answer
+- `speech`: speech to text and text to speech
 - `gateway`: login and the web page, on port 8080
 
-To run the data check tests without Docker: `cd services/loader && pip install pytest psycopg[binary] && pytest -q`.
+To run the tests without Docker:
+
+```bash
+cd services/loader && pip install pytest psycopg[binary] && pytest -q
+cd services/safety && pip install pytest fastapi httpx && pytest -q
+```
 
 ---
 
