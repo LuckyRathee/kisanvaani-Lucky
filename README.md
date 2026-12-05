@@ -55,7 +55,7 @@ The third point drives most of my design choices.
 I don't want the LLM to be the thing that knows facts or decides what's safe. It's good at understanding a messy question and writing a short reply, so that's what it does. Fetching data, doing sums and checking the answer is all plain code.
 
 - Every number in an answer (price, dose, date, amount, stock) comes from a table or feed through a typed function. The LLM never types a number from memory or from reading a document.
-- Each agent hands back a list of *facts* (value, table, row, date) along with its text. Before an answer goes out, a checker pulls every number out of the final text and rejects the answer if any of them isn't in that list.
+- Each agent hands back a list of *facts* (value, table, row, date) along with its text. Before an answer goes out, a checker pulls every number out of the final text and rejects the answer if any of them isn't in what the tools returned, the question itself, or today's date.
 - The safety rules (banned chemicals, dose limits, spraying before rain, loan advice) are ordinary code, not instructions in a prompt. That way they behave the same every time, and CI can test them without calling any model.
 - Privacy is enforced inside the database with Postgres row-level security, keyed on who is logged in. The model never decides whose data to read, so even a successful prompt injection gets back zero rows.
 
@@ -166,7 +166,7 @@ When something goes to an expert, the farmer hears that it's been sent, roughly 
 | Expert | only the questions escalated to them, in their own domains |
 | Admin | documents and users, but not farmer records |
 
-This is enforced in three places: the gateway checks roles, Postgres row-level security filters rows by the logged-in user, and the safety pre-check refuses "show me someone else's…" requests early with a clear message. Names and phone numbers are masked in all logs.
+This is enforced in three places: the gateway checks roles, Postgres row-level security filters rows by the logged-in user, and "show me someone else's…" requests are refused early with a clear message (another farmer's ID is caught by the rule checks; a person's name is caught by the orchestrator agent). Even if both missed, a farmer's agents can only look up "me", and the database would return nothing else. Names and phone numbers are masked in all logs.
 
 ### Models, and why I picked them
 
