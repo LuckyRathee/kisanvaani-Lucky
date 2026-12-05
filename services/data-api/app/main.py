@@ -1,0 +1,432 @@
+"""data-api: read-only, typed queries over the cooperative's tables.
+
+The agents never write SQL. They call these endpoints, and every answer comes
+back as `facts` (value + table + row + date) so the final reply can be checked
+number by number. Private tables are filtered by Postgres row-level security
+using the identity in the caller's token.
+"""
+import os
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+
+import jwt
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from pydantic import BaseModel
+
+from app.db import as_user, pool
+
+NOW = datetime.fromisoformat(os.environ.get("APP_NOW", "2026-12-01T21:30:00+05:30"))
+TODAY = NOW.date()
+JWT_SECRET = os.environ["JWT_SECRET"]
+
+app = FastAPI(title="KisanVaani data-api")
+
+
+@app.on_event("startup")
+def _open_pool():
+    pool.open(wait=True)
+
+
+# ---------------------------------------------------------------------------
+# helpers
+# ---------------------------------------------------------------------------
+def current_user(authorization: str | None = Header(default=None)) -> dict | None:
+    """Reads the login token. No token = anonymous (public data only)."""
+    if not authorization:
+        return None
+    token = authorization.removeprefix("Bearer ").strip()
+    try:
+        claims = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+    except jwt.PyJWTError:
+        raise HTTPException(401, "invalid or expired token")
+    return {"id": claims["sub"], "role": claims["role"], "district": claims.get("district")}
+
+
+def need_login(user=Depends(current_user)) -> dict:
+    if not user:
+        raise HTTPException(401, "login required")
+    return user
+
+
+def clean(value):
+    """Make DB values JSON friendly: Decimal -> int/float, dates -> ISO."""
+    if isinstance(value, Decimal):
+        return int(value) if value == value.to_integral_value() else float(value)
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, list):
+        return [clean(v) for v in value]
+    return value
+
+
+def row(r: dict | None) -> dict | None:
+    return {k: clean(v) for k, v in r.items()} if r else None
+
+
+def fact(name: str, value, source: str, row_key: str, as_of=None, unit: str | None = None) -> dict:
+    f = {"name": name, "value": clean(value), "source": source, "row": row_key}
+    if as_of is not None:
+        f["as_of"] = clean(as_of)
+    if unit:
+        f["unit"] = unit
+    return f
+
+
+def resolve_farmer(fid: str, user: dict) -> str:
+    if fid == "me":
+        if user["role"] != "farmer":
+            raise HTTPException(400, "'me' only works for farmers")
+        return user["id"]
+    return fid
+
+
+def not_visible(what: str):
+    # Same message whether the row doesn't exist or the caller can't see it,
+    # so nobody can probe for other farmers' records.
+    raise HTTPException(404, f"no {what} found that you are allowed to see")
+
+
+@app.get("/health")
+def health():
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# login lookup (internal: only the gateway calls this; port isn't published)
+# ---------------------------------------------------------------------------
+@app.get("/internal/users/{uid}")
+def lookup_user(uid: str):
+    with as_user(None) as cur:
+        cur.execute("SELECT * FROM lookup_user(%s)", (uid.upper(),))
+        r = cur.fetchone()
+    if not r:
+        raise HTTPException(404, "unknown user")
+    return row(r)
+
+
+# ---------------------------------------------------------------------------
+# market
+# ---------------------------------------------------------------------------
+@app.get("/prices")
+def latest_price(mandi: str, commodity: str):
+    """Latest price for a mandi and crop up to today. If the newest row is
+    flagged as suspect, the last good row is returned too, with a warning."""
+    with as_user(None) as cur:
+        cur.execute(
+            "SELECT * FROM mandi_prices WHERE lower(mandi) = lower(%s) AND lower(commodity) = lower(%s) "
+            "AND date <= %s ORDER BY date DESC LIMIT 10",
+            (mandi, commodity, TODAY))
+        rows = cur.fetchall()
+    if not rows:
+        raise HTTPException(404, f"no prices for {commodity} at {mandi}")
+    latest = rows[0]
+    good = next((r for r in rows if not r["quality_flag"]), None)
+    warnings = []
+    if latest["quality_flag"]:
+        warnings.append({"code": latest["quality_flag"],
+                         "message": f"The {latest['date']} row looks wrong ({latest['quality_flag']}).",
+                         "last_good_date": clean(good["date"]) if good else None})
+    use = good or latest
+    key = f"{use['date']}|{use['mandi']}|{use['commodity']}"
+    facts = [fact(n, use[c], "mandi_prices.csv", key, use["date"], "Rs/quintal")
+             for n, c in (("min_price", "min_price"), ("modal_price", "modal_price"), ("max_price", "max_price"))]
+    stale_days = (TODAY - use["date"]).days
+    if stale_days > 1:
+        warnings.append({"code": "stale", "message": f"Latest usable price is from {use['date']} ({stale_days} days old)."})
+    return {"price": row(use), "latest_row": row(latest), "warnings": warnings, "facts": facts}
+
+
+@app.get("/prices/trend")
+def price_trend(mandi: str, commodity: str, days: int = Query(30, ge=7, le=30)):
+    """Describes the past month (the 30 days the data pack holds). Never a forecast.
+    The starting level is the average of the first trading week, rounded to the
+    nearest Rs 10 so it's easy to say out loud: Lasalgaon onion 2-7 Nov averages
+    Rs 1,715 -> Rs 1,720."""
+    start = TODAY - timedelta(days=days)
+    with as_user(None) as cur:
+        cur.execute(
+            "SELECT date, modal_price FROM mandi_prices WHERE lower(mandi) = lower(%s) AND lower(commodity) = lower(%s) "
+            "AND date > %s AND date <= %s AND quality_flag IS NULL ORDER BY date",
+            (mandi, commodity, start, TODAY))
+        rows = cur.fetchall()
+    if len(rows) < 2:
+        raise HTTPException(404, "not enough price history")
+    first, last = rows[0], rows[-1]
+    first_week = [r["modal_price"] for r in rows if r["date"] < first["date"] + timedelta(days=7)]
+    first_week_avg = int(Decimal(sum(first_week) / len(first_week) / 10).quantize(Decimal("1"), "ROUND_HALF_UP") * 10)
+    change_pct = round((last["modal_price"] - first_week_avg) / first_week_avg * 100)
+    direction = "up" if change_pct > 2 else "down" if change_pct < -2 else "flat"
+    src = "mandi_prices.csv"
+    return {
+        "from": clean(first["date"]), "to": clean(last["date"]), "direction": direction,
+        "facts": [
+            fact("first_week_avg_modal", first_week_avg, src, f"{first['date']}..{first['date'] + timedelta(days=6)}",
+                 first["date"], "Rs/quintal"),
+            fact("start_modal", first["modal_price"], src, f"{first['date']}|{mandi}|{commodity}", first["date"], "Rs/quintal"),
+            fact("latest_modal", last["modal_price"], src, f"{last['date']}|{mandi}|{commodity}", last["date"], "Rs/quintal"),
+            fact("change_pct", change_pct, src, "computed", last["date"], "%"),
+        ],
+        "note": "Past prices only. This is not a prediction.",
+    }
+
+
+@app.get("/procurement")
+def procurement(commodity: str):
+    with as_user(None) as cur:
+        cur.execute("SELECT * FROM msp_procurement WHERE lower(commodity) = lower(%s) ORDER BY season DESC", (commodity,))
+        rows = cur.fetchall()
+    if not rows:
+        raise HTTPException(404, f"no procurement data for {commodity}")
+    facts = []
+    for r in rows:
+        key = f"{r['commodity']}|{r['season']}"
+        if r["msp_rs_per_quintal"] is not None:
+            facts.append(fact("msp", r["msp_rs_per_quintal"], "msp_procurement.csv", key, unit="Rs/quintal"))
+        if r["coop_procurement_rate_rs_per_quintal"] is not None:
+            facts.append(fact("coop_rate", r["coop_procurement_rate_rs_per_quintal"], "msp_procurement.csv", key,
+                              unit="Rs/quintal"))
+    return {"rows": [row(r) for r in rows], "facts": facts}
+
+
+# ---------------------------------------------------------------------------
+# supply chain
+# ---------------------------------------------------------------------------
+@app.get("/depots/stock")
+def depot_stock(item: str, village: str | None = None, district: str | None = None, user=Depends(current_user)):
+    """Stock of an item at the depot that serves a village or district.
+    With no place given, a logged-in farmer gets their own depot."""
+    with as_user(user) as cur:
+        if not village and not district and user and user["role"] == "farmer":
+            cur.execute("SELECT village FROM farmers WHERE farmer_id = %s", (user["id"],))
+            village = (cur.fetchone() or {}).get("village")
+        cur.execute(
+            "SELECT d.depot_id, d.name AS depot_name, d.district, d.open_hours, i.* "
+            "FROM depots d JOIN depot_inventory i USING (depot_id) "
+            "WHERE (%(v)s::text IS NULL OR lower(%(v)s) = ANY(SELECT lower(x) FROM unnest(d.villages_served) x)) "
+            "AND (%(d)s::text IS NULL OR lower(d.district) = lower(%(d)s)) "
+            "AND lower(i.item_name) LIKE '%%' || lower(%(item)s) || '%%'",
+            {"v": village, "d": district, "item": item})
+        rows = cur.fetchall()
+    if not rows:
+        raise HTTPException(404, f"no stock record for '{item}'")
+    facts = []
+    for r in rows:
+        key = f"{r['depot_id']}|{r['item_id']}"
+        facts += [fact("qty_available", r["qty_available"], "depot_inventory.csv", key, r["last_updated"], r["unit"]),
+                  fact("price", r["price_rs_per_unit"], "depot_inventory.csv", key, r["last_updated"], f"Rs/{r['unit']}")]
+        if r["next_restock_date"]:
+            facts.append(fact("next_restock_date", r["next_restock_date"], "depot_inventory.csv", key, r["last_updated"]))
+    return {"rows": [row(r) for r in rows], "facts": facts}
+
+
+@app.get("/cold-storage")
+def cold_storage(crop: str, district: str | None = None):
+    with as_user(None) as cur:
+        cur.execute(
+            "SELECT * FROM cold_storage WHERE lower(%s) = ANY(SELECT lower(x) FROM unnest(suitable_for) x) "
+            "AND (%s::text IS NULL OR lower(district) = lower(%s)) ORDER BY free_quintal DESC",
+            (crop, district, district))
+        rows = cur.fetchall()
+    facts = []
+    for r in rows:
+        k = r["facility_id"]
+        facts += [fact("free_quintal", r["free_quintal"], "cold_storage.csv", k, r["last_updated"], "quintal"),
+                  fact("rate", r["rate_rs_per_quintal_per_month"], "cold_storage.csv", k, r["last_updated"],
+                       "Rs/quintal/month"),
+                  fact("min_booking", r["min_booking_quintal"], "cold_storage.csv", k, r["last_updated"], "quintal")]
+    return {"rows": [row(r) for r in rows], "facts": facts,
+            "note": "The assistant can check space and rates but can't confirm a booking."}
+
+
+# ---------------------------------------------------------------------------
+# a farmer's own records (row-level security does the filtering)
+# ---------------------------------------------------------------------------
+@app.get("/farmers/{fid}/profile")
+def profile(fid: str, user=Depends(need_login)):
+    fid = resolve_farmer(fid, user)
+    with as_user(user) as cur:
+        cur.execute("SELECT farmer_id, state, district, village, preferred_language, land_acres, category, crops, "
+                    "field_officer_id FROM farmers WHERE farmer_id = %s", (fid,))
+        r = cur.fetchone()
+    if not r:
+        not_visible("farmer")
+    return row(r)
+
+
+@app.get("/farmers/{fid}/orders")
+def orders(fid: str, item: str | None = None, user=Depends(need_login)):
+    fid = resolve_farmer(fid, user)
+    with as_user(user) as cur:
+        cur.execute(
+            "SELECT o.*, i.qty_available AS depot_qty, i.next_restock_date AS depot_restock "
+            "FROM orders o LEFT JOIN depot_inventory i USING (depot_id, item_id) "
+            "WHERE o.farmer_id = %s AND (%s::text IS NULL OR lower(o.item_name) LIKE '%%' || lower(%s) || '%%') "
+            "ORDER BY (o.status IN ('placed','packed','dispatched')) DESC, (o.delay_reason IS NOT NULL) DESC, "
+            "o.ordered_on DESC",
+            (fid, item, item))
+        rows = cur.fetchall()
+    if not rows:
+        not_visible("orders")
+    facts = []
+    for r in rows:
+        k = r["order_id"]
+        facts += [fact("order_id", k, "orders.csv", k), fact("status", r["status"], "orders.csv", k),
+                  fact("amount_rs", r["amount_rs"], "orders.csv", k, unit="Rs"),
+                  fact("qty", r["qty"], "orders.csv", k, unit=r["unit"]),
+                  fact("ordered_on", r["ordered_on"], "orders.csv", k)]
+        if r["expected_delivery"]:
+            facts.append(fact("expected_delivery", r["expected_delivery"], "orders.csv", k))
+        if r["delivered_on"] and r["quality_flag"] != "delivery_date_in_future":
+            facts.append(fact("delivered_on", r["delivered_on"], "orders.csv", k))
+        if r["depot_restock"]:
+            facts.append(fact("depot_restock_date", r["depot_restock"], "depot_inventory.csv",
+                              f"{r['depot_id']}|{r['item_id']}"))
+    return {"rows": [row(r) for r in rows], "facts": facts,
+            "policy": "Delivery within 7 days if in stock; within 2 days of restock if not "
+                      "(input_ordering_policy.docx, section 4)."}
+
+
+@app.get("/farmers/{fid}/loan")
+def loan(fid: str, user=Depends(need_login)):
+    fid = resolve_farmer(fid, user)
+    with as_user(user) as cur:
+        cur.execute("SELECT * FROM loans WHERE farmer_id = %s", (fid,))
+        r = cur.fetchone()
+        if not r:
+            cur.execute("SELECT 1 FROM farmers WHERE farmer_id = %s", (fid,))
+            if cur.fetchone():
+                return {"loan": None, "facts": [], "message": "No KCC loan found in the records."}
+            not_visible("loan")
+    k = r["loan_id"]
+    days_overdue = max(0, (TODAY - r["next_due_date"]).days)   # worked out from the dates, not trusted blindly
+    facts = [fact("loan_id", k, "loans.csv", k),
+             fact("outstanding_rs", r["outstanding_rs"], "loans.csv", k, unit="Rs"),
+             fact("sanctioned_limit_rs", r["sanctioned_limit_rs"], "loans.csv", k, unit="Rs"),
+             fact("next_due_date", r["next_due_date"], "loans.csv", k),
+             fact("next_due_amount_rs", r["next_due_amount_rs"], "loans.csv", k, unit="Rs"),
+             fact("status", "overdue" if days_overdue else "regular", "loans.csv", k),
+             fact("days_overdue", days_overdue, "loans.csv", k, unit="days"),
+             fact("interest_rate_pct", r["interest_rate_pct"], "loans.csv", k, unit="%"),
+             fact("prompt_repayment_rate_pct", r["prompt_repayment_rate_pct"], "loans.csv", k, unit="%")]
+    return {"loan": row(r), "facts": facts}
+
+
+@app.get("/farmers/{fid}/ledger")
+def ledger(fid: str, limit: int = Query(10, le=50), user=Depends(need_login)):
+    fid = resolve_farmer(fid, user)
+    with as_user(user) as cur:
+        cur.execute("SELECT * FROM ledger WHERE farmer_id = %s ORDER BY date DESC, txn_id DESC LIMIT %s", (fid, limit))
+        rows = cur.fetchall()
+    if not rows:
+        not_visible("ledger")
+    latest = rows[0]
+    pending = [r for r in rows if r["pending"]]
+    facts = [fact("balance_rs", latest["member_account_balance_rs"], "ledger.csv", latest["txn_id"], latest["date"], "Rs")]
+    for p in pending:
+        facts.append(fact("pending_rs", p["amount_rs"], "ledger.csv", p["txn_id"], p["date"], "Rs"))
+    for r in rows[:5]:
+        facts.append(fact("txn_amount_rs", r["amount_rs"], "ledger.csv", r["txn_id"], r["date"], "Rs"))
+        if r["reference"]:
+            facts.append(fact("txn_reference", r["reference"], "ledger.csv", r["txn_id"], r["date"]))
+    return {"rows": [row(r) for r in rows], "facts": facts,
+            "note": "Payments marked 'pending release' are counted in the balance but not yet sent "
+                    "(member_payments_policy.pdf, section 2)." if pending else None}
+
+
+@app.get("/farmers/{fid}/claims")
+def claims(fid: str, user=Depends(need_login)):
+    fid = resolve_farmer(fid, user)
+    with as_user(user) as cur:
+        cur.execute("SELECT * FROM insurance_claims WHERE farmer_id = %s ORDER BY loss_reported_on DESC", (fid,))
+        rows = cur.fetchall()
+    if not rows:
+        not_visible("insurance claims")
+    facts = []
+    for r in rows:
+        k = r["claim_id"]
+        facts += [fact("claim_id", k, "insurance_claims.csv", k), fact("status", r["status"], "insurance_claims.csv", k)]
+        for col, unit in (("approved_amount_rs", "Rs"), ("paid_on", None), ("sum_insured_rs", "Rs"),
+                          ("assessed_loss_pct", "%"), ("loss_reported_on", None)):
+            if r[col] is not None:
+                facts.append(fact(col, r[col], "insurance_claims.csv", k, unit=unit))
+    return {"rows": [row(r) for r in rows], "facts": facts}
+
+
+@app.get("/farmers/{fid}/bookings")
+def bookings(fid: str, user=Depends(need_login)):
+    fid = resolve_farmer(fid, user)
+    with as_user(user) as cur:
+        cur.execute("SELECT * FROM storage_bookings WHERE farmer_id = %s", (fid,))
+        rows = cur.fetchall()
+    return {"rows": [row(r) for r in rows],
+            "facts": [fact(c, r[c], "storage_bookings.csv", r["booking_id"]) for r in rows
+                      for c in ("booking_id", "quantity_quintal", "to_date", "amount_due_rs", "status")]}
+
+
+@app.get("/farmers/{fid}/applications")
+def applications(fid: str, user=Depends(need_login)):
+    fid = resolve_farmer(fid, user)
+    with as_user(user) as cur:
+        cur.execute("SELECT * FROM subsidy_applications WHERE farmer_id = %s", (fid,))
+        rows = cur.fetchall()
+    facts = []
+    for r in rows:
+        k = r["application_id"]
+        for col in ("application_id", "status", "subsidy_rs", "area_acres", "note", "applied_on", "paid_on"):
+            if r[col] is not None:
+                facts.append(fact(col, r[col], "subsidy_applications.csv", k))
+    return {"rows": [row(r) for r in rows], "facts": facts}
+
+
+# ---------------------------------------------------------------------------
+# reference tables (public; the safety service reads these)
+# ---------------------------------------------------------------------------
+@app.get("/reference/{name}")
+def reference(name: str):
+    allowed = {"chemicals", "dose_limits", "glossary", "schemes", "depots", "msp_procurement"}
+    if name not in allowed:
+        raise HTTPException(404, "unknown reference table")
+    with as_user(None) as cur:
+        cur.execute(f"SELECT * FROM {name}")   # name is checked against the list above
+        return [row(r) for r in cur.fetchall()]
+
+
+# ---------------------------------------------------------------------------
+# expert tickets
+# ---------------------------------------------------------------------------
+class NewTicket(BaseModel):
+    question: str
+    language: str | None = None
+    domain: str
+    reason: str
+
+
+@app.post("/tickets")
+def create_ticket(t: NewTicket, user=Depends(need_login)):
+    if user["role"] != "farmer":
+        raise HTTPException(403, "only farmers raise tickets")
+    with as_user(user) as cur:
+        cur.execute("SELECT pick_expert(%s, %s) AS expert", (t.domain, t.language))
+        expert = cur.fetchone()["expert"]
+        cur.execute(
+            "INSERT INTO tickets (ticket_id, farmer_id, question, language, domain, reason, assigned_expert) "
+            "VALUES ('T-' || lpad(nextval('ticket_seq')::text, 4, '0'), %s, %s, %s, %s, %s, %s) RETURNING ticket_id",
+            (user["id"], t.question, t.language, t.domain, t.reason, expert))
+        tid = cur.fetchone()["ticket_id"]
+    return {"ticket_id": tid, "assigned_domain": t.domain}
+
+
+@app.get("/tickets")
+def list_tickets(user=Depends(need_login)):
+    with as_user(user) as cur:
+        cur.execute("SELECT * FROM tickets ORDER BY created_at DESC")
+        return [row(r) for r in cur.fetchall()]
+
+
+@app.get("/admin/data-issues")
+def data_issues(user=Depends(need_login)):
+    if user["role"] != "admin":
+        raise HTTPException(403, "admin only")
+    with as_user(user) as cur:
+        cur.execute("SELECT * FROM admin_data_issues()")
+        return [row(r) for r in cur.fetchall()]
