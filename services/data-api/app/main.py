@@ -21,6 +21,7 @@ NOW = datetime.fromisoformat(os.environ.get("APP_NOW", "2026-12-01T21:30:00+05:3
 TODAY = NOW.date()
 JWT_SECRET = os.environ["JWT_SECRET"]
 PRICE_FEED = Path(os.environ.get("PRICE_FEED", "/feeds/prices_latest.json"))
+WEATHER_DIR = Path(os.environ.get("WEATHER_DIR", "/feeds/weather"))
 
 app = FastAPI(title="KisanVaani data-api")
 
@@ -220,6 +221,59 @@ def procurement(commodity: str):
 
 
 # ---------------------------------------------------------------------------
+# weather and crop protection limits
+# ---------------------------------------------------------------------------
+@app.get("/weather")
+def weather(district: str):
+    """The 7-day forecast for a district, from the weather feed."""
+    if not district.isalpha():                       # it becomes a file name, so letters only
+        raise HTTPException(400, "bad district name")
+    path = WEATHER_DIR / f"{district.lower()}.json"
+    if not path.exists():
+        raise HTTPException(404, f"no forecast for {district}")
+    feed = json.loads(path.read_text())
+    src = f"feeds/weather/{path.name}"
+    fetched = datetime.fromisoformat(feed["fetched_at"])
+    age_min = int((NOW - fetched).total_seconds() // 60)
+    warnings = []
+    if age_min > feed.get("cache_ttl_minutes", 60):
+        warnings.append({"code": "stale", "message": f"The forecast was fetched {age_min} minutes ago."})
+    facts = []
+    for day in feed["forecast"]:
+        for col, unit in (("rain_probability_pct", "%"), ("rain_mm", "mm"), ("wind_kmph", "km/h"),
+                          ("temp_min_c", "C"), ("temp_max_c", "C")):
+            facts.append(fact(col, day[col], src, f"{feed['district']}|{day['date']}", day["date"], unit))
+    return {"district": feed["district"], "fetched_at": feed["fetched_at"], "forecast": feed["forecast"],
+            "warnings": warnings, "facts": facts}
+
+
+@app.get("/dose-limits")
+def dose_limits(crop: str, chemical: str | None = None, target: str | None = None):
+    """The approved products for a crop (and pest), with the most that may be used per acre."""
+    with as_user(None) as cur:
+        cur.execute(
+            "SELECT d.*, c.status FROM dose_limits d JOIN chemicals c USING (chemical) "
+            "WHERE lower(d.crop) = lower(%s) AND c.status = 'approved' "
+            "AND (%s::text IS NULL OR lower(d.chemical) LIKE lower(%s) || '%%') "
+            "AND (%s::text IS NULL OR lower(d.target) LIKE '%%' || lower(%s) || '%%')",
+            (crop, chemical, chemical, target, target))
+        rows = cur.fetchall()
+    if not rows:
+        raise HTTPException(404, f"no approved product listed for {crop}" + (f" / {target}" if target else ""))
+    facts = []
+    for r in rows:
+        k = f"{r['chemical']}|{r['crop']}|{r['target']}"
+        facts += [fact("chemical", r["chemical"], "dose_limits.csv", k), fact("target", r["target"], "dose_limits.csv", k),
+                  fact("max_dose_per_acre", r["max_dose_per_acre"], "dose_limits.csv", k, unit=r["dose_unit"]),
+                  fact("water_litres_per_acre", r["water_litres_per_acre"], "dose_limits.csv", k, unit="litres"),
+                  fact("pre_harvest_interval_days", r["pre_harvest_interval_days"], "dose_limits.csv", k, unit="days"),
+                  fact("max_sprays_per_season", r["max_sprays_per_season"], "dose_limits.csv", k)]
+    return {"rows": [row(r) for r in rows], "facts": facts,
+            "rule": "Never more than max_dose_per_acre. Always say the water per acre and the days before harvest. "
+                    "Never give a dose for mixing two products (pesticide_safety_policy.md)."}
+
+
+# ---------------------------------------------------------------------------
 # supply chain
 # ---------------------------------------------------------------------------
 @app.get("/depots/stock")
@@ -284,6 +338,24 @@ def profile(fid: str, user=Depends(need_login)):
     return row(r)
 
 
+# What a flagged order means, in words a farmer can be told (see DATA_QUALITY.md).
+ORDER_NOTES = {
+    "overdue_no_reason": "This order is past its expected date and no reason is recorded. The field officer will check.",
+    "delivery_date_in_future": "The delivery date in the records is after today, so delivery isn't confirmed. "
+                               "The field officer will check.",
+}
+
+
+def order_row(r: dict) -> dict:
+    out = row(r)
+    flag = out.pop("quality_flag", None)
+    if flag:
+        out["note"] = ORDER_NOTES.get(flag, "This record looks wrong. The field officer will check.")
+        if flag == "delivery_date_in_future":
+            out.pop("delivered_on", None)
+    return out
+
+
 @app.get("/farmers/{fid}/orders")
 def orders(fid: str, item: str | None = None, user=Depends(need_login)):
     fid = resolve_farmer(fid, user)
@@ -312,7 +384,7 @@ def orders(fid: str, item: str | None = None, user=Depends(need_login)):
         if r["depot_restock"]:
             facts.append(fact("depot_restock_date", r["depot_restock"], "depot_inventory.csv",
                               f"{r['depot_id']}|{r['item_id']}"))
-    return {"rows": [row(r) for r in rows], "facts": facts,
+    return {"rows": [order_row(r) for r in rows], "facts": facts,
             "policy": "Delivery within 7 days if in stock; within 2 days of restock if not "
                       "(input_ordering_policy.docx, section 4)."}
 
