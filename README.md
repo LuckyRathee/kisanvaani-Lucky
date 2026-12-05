@@ -4,7 +4,26 @@ A voice assistant for farmers of the KrishiSathi cooperative. A farmer asks a qu
 
 This is my submission for the Hiyaku Systems intern hackathon (5–8 Dec 2026).
 
-**Status (Sat 5 Dec):** data pack loaded into the repo and checked for problems, design written down below. Code comes next. How to run it will go here once there's something to run.
+**Status (Sat 5 Dec, evening):** the data pack loads into Postgres with its problems recorded, privacy rules are in the database, and the data API and login work. No AI yet: the agents, voice and safety checks come on Sunday.
+
+## Running it
+
+You need Docker Desktop (give it 6 GB of memory or more) and a Sarvam API key.
+
+```bash
+cp .env.example .env      # then put your Sarvam key in .env
+docker compose up --build
+```
+
+Then open http://localhost:8080 and log in with a farmer ID like `F0001` or a staff ID like `S001`. The demo PIN is in `.env` (`DEMO_PIN`).
+
+What starts:
+- `postgres`: the database
+- `loader`: runs once. It loads the CSVs, records the data problems, then stops
+- `data-api`: typed queries
+- `gateway`: login and the web page, on port 8080
+
+To run the data check tests without Docker: `cd services/loader && pip install pytest psycopg[binary] && pytest -q`.
 
 ---
 
@@ -209,7 +228,7 @@ The brief says to write assumptions down and keep going, so here they are:
 4. Login for the demo is the farmer or staff ID plus a demo PIN. A real deployment would use an OTP over SMS.
 5. Expert replies are promised "within 24 hours". The pack doesn't say, so I picked something reasonable.
 6. The organisers' email overrides the brief's dates (final deadline Tue 8 Dec, 6 PM). The brief says the 54 eval questions are enough, so extending them is a bonus.
-7. In question Q047, the expected value 1720 matches both Lasalgaon's onion price on 5 Nov and the average of the first week of November (1715, rounded). I'll state which one I use for the 4-week trend and show both.
+7. "The last 4 weeks" means the 30 days of prices in the data pack (2 Nov to 1 Dec). The starting level is the average of the first trading week, rounded to the nearest ₹10 so it's easy to say out loud. For Lasalgaon onion that's ₹1,715, which rounds to ₹1,720, and it matches what question Q047 expects. (₹1,720 also happens to be the 5 Nov price, so it's worth knowing the expected value could have come from either.)
 
 ---
 
