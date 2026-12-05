@@ -23,7 +23,7 @@ The third point drives most of my design choices.
 
 ### The main idea
 
-**The LLM picks and phrases. Plain code fetches, calculates and checks.**
+I don't want the LLM to be the thing that knows facts or decides what's safe. It's good at understanding a messy question and writing a short reply, so that's what it does. Fetching data, doing sums and checking the answer is all plain code.
 
 - Every number in an answer (price, dose, date, amount, stock) comes from a table or feed through a typed function. The LLM never types a number from memory or from reading a document.
 - Each agent hands back a list of *facts* (value, table, row, date) along with its text. Before an answer goes out, a checker pulls every number out of the final text and rejects the answer if any of them isn't in that list.
