@@ -86,6 +86,9 @@ async def run(name: str, args: dict, user: dict, token: str, farmer_in_question:
     params = {k: args[k] for k in query_keys if args.get(k)}
     private = "{fid}" in TOOLS[name][1]
     r = await client.get(path, params=params, headers={"authorization": f"Bearer {token}"})
+    if r.status_code == 404 and private and params:
+        # nothing matched the filter: look again without it before giving up
+        r = await client.get(path, headers={"authorization": f"Bearer {token}"})
     if r.status_code in (403, 404):
         if private:
             # someone's own records: never let the model talk its way around this

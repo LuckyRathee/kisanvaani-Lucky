@@ -68,6 +68,7 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       DATA_API_URL: http://data-api:8000
       SAFETY_URL: http://safety:8000
+      APP_NOW: ${APP_NOW}
     depends_on:
       safety:
         condition: service_healthy

@@ -6,6 +6,7 @@ To add an agent: write its instructions, list its tools, add it to AGENTS.
 """
 import json
 import logging
+import os
 import re
 
 from app import llm, tools
@@ -13,7 +14,7 @@ from app import llm, tools
 log = logging.getLogger("agents")
 
 LANG_NAMES = {"en": "English", "hi": "Hindi", "mr": "Marathi", "te": "Telugu", "ta": "Tamil"}
-TODAY = "2026-12-01"
+TODAY = os.environ.get("APP_NOW", "2026-12-01T21:30:00+05:30")[:10]
 
 STYLE = """Rules for your answer:
 - Use only numbers and dates that appear in the tool results. Never guess or work out new numbers.

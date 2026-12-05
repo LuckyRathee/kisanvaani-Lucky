@@ -18,20 +18,20 @@ import time
 import httpx
 
 from app import llm, tools
-from app.agents import AGENTS, LANG_NAMES
+from app.agents import AGENTS, LANG_NAMES, TODAY
 
 SAFETY = os.environ.get("SAFETY_URL", "http://safety:8000")
 DATA_API = os.environ.get("DATA_API_URL", "http://data-api:8000")
 log = logging.getLogger("orchestrator")
 http = httpx.AsyncClient(timeout=15)
 
-ROUTER_PROMPT = """You route farmers' questions for a cooperative's assistant. Today is 2026-12-01.
+ROUTER_PROMPT = """You route farmers' questions for a cooperative's assistant. Today is {today}.
 Agents you can use:
 - market: mandi prices, price trends, cooperative procurement rates
 - supply_chain: input orders and deliveries, depot stock (urea, DAP, seed), cold storage space
 - finance: the asker's KCC loan, member account / ledger / balance with the society, crop insurance claims
 Reply with JSON only:
-{"agents": [...], "other_person": true/false, "off_topic": true/false, "other_domain": null or "crop_health" / "inputs" / "weather" / "schemes"}
+{{"agents": [...], "other_person": true/false, "off_topic": true/false, "other_domain": null or "crop_health" / "inputs" / "weather" / "schemes"}}
 - agents: the agents needed (one or more). Empty if none fit.
   Deciding whether to sell now or store needs market, supply_chain and finance (price, storage rent, loan due date).
   Money taken from the account for an order needs supply_chain and finance.
@@ -41,7 +41,7 @@ Reply with JSON only:
 
 COMPOSER_PROMPT = """Several agents answered parts of a farmer's question. Join their answers into one reply in {language}, in its own script.
 2 to 4 short sentences, natural to read aloud, no markdown or lists. Use only numbers and dates that appear in the agents' answers, written exactly the same way.
-Keep IDs, status words and "field officer"/"expert" in English. Don't add advice, promises or new facts. The farmer decides."""
+Keep IDs, status words and "field officer"/"expert" in English. Don't name the agents. Don't add advice, promises or new facts. The farmer decides."""
 
 
 async def safety_question(text: str, lang: str, user: dict) -> dict:
@@ -66,7 +66,7 @@ async def raise_ticket(question: str, lang: str, domain: str, reason: str, user:
 
 
 async def route(question: str, usage: llm.Usage) -> dict:
-    msg = await llm.chat([{"role": "system", "content": ROUTER_PROMPT},
+    msg = await llm.chat([{"role": "system", "content": ROUTER_PROMPT.format(today=TODAY)},
                           {"role": "user", "content": question}], usage, json_mode=True)
     try:
         plan = json.loads(msg.get("content") or "{}")
@@ -118,15 +118,19 @@ async def answer(question: str, lang: str, user: dict, token: str, say) -> dict:
     # 3 + 4 + 5
     feedback = None
     for attempt in range(2):
-        try:
-            results = await asyncio.gather(*[AGENTS[a].run(question, lang, user, token, usage, feedback)
-                                             for a in plan["agents"]])
-        except tools.NotAllowed:
+        runs = await asyncio.gather(*[AGENTS[a].run(question, lang, user, token, usage, feedback)
+                                      for a in plan["agents"]], return_exceptions=True)
+        for r in runs:
+            if isinstance(r, Exception) and not isinstance(r, tools.NotAllowed):
+                raise r
+        results = [r for r in runs if not isinstance(r, Exception)]
+        if not results:
+            # every agent was refused the records it needed
             out.update(text=say("not_found", lang), decision="not_visible")
             return finish(out, usage, t0, say)
         facts = [f for r in results for f in r["facts"]]
         evidence = [{"name": "tool_result", "value": e} for r in results for e in r["evidence"]]
-        evidence.append({"name": "today", "value": "2026-12-01"})
+        evidence.append({"name": "today", "value": TODAY})
         text = results[0]["text"] if len(results) == 1 else await compose(question, lang, results, usage)
         problems = await safety_answer(text, facts + evidence, question) if text else ["empty answer"]
         out["agents"] = [{"agent": r["agent"], "tools": r["tools_used"]} for r in results]
