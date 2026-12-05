@@ -1,16 +1,223 @@
 # KisanVaani
 
-A voice assistant for farmers of the KrishiSathi cooperative. A farmer asks a question in their own language (Hindi, Marathi, Telugu, Tamil or English) and hears a short answer back, with the source it came from. Anything risky or uncertain goes to a human expert.
+A voice assistant for farmers of the KrishiSathi cooperative. A farmer asks a question in their own language (Hindi, Marathi, Telugu, Tamil or English) and hears a short answer back, along with where the answer came from. Anything risky or uncertain goes to a human expert instead.
 
 This is my submission for the Hiyaku Systems intern hackathon (5–8 Dec 2026).
 
-## Status
+**Status (Sat 5 Dec):** data pack loaded into the repo and checked for problems, design written down below. Code comes next. How to run it will go here once there's something to run.
 
-Just getting started. Today I'm loading the data, checking it for problems and writing the design note. I'll keep this README updated as things come together.
+---
+
+## Design note
+
+### The problem, as I understand it
+
+A farmer with a question today waits days for a field officer. Many can't read English or type, they use cheap phones on slow networks, and a wrong answer costs real money: a wrong spray ruins a crop, a wrong loan date means a penalty.
+
+So the system has to:
+- work by voice, in the farmer's own language, on a basic phone
+- answer only from the cooperative's own records and documents, and show where each answer came from
+- never let unsafe advice through, and hand the question to a person when it isn't sure
+
+The third point drives most of my design choices.
+
+### The main idea
+
+**The LLM picks and phrases. Plain code fetches, calculates and checks.**
+
+- Every number in an answer (price, dose, date, amount, stock) comes from a table or feed through a typed function. The LLM never types a number from memory or from reading a document.
+- Each agent hands back a list of *facts* (value, table, row, date) along with its text. Before an answer goes out, a checker pulls every number out of the final text and rejects the answer if any of them isn't in that list.
+- The safety rules (banned chemicals, dose limits, spraying before rain, loan advice) are ordinary code, not instructions in a prompt. That way they behave the same every time, and CI can test them without calling any model.
+- Privacy is enforced inside the database with Postgres row-level security, keyed on who is logged in. The model never decides whose data to read, so even a successful prompt injection gets back zero rows.
+
+### Architecture
+
+```
+ Phone / desktop browser: mic button, text box, photo upload, answer card + audio
+                │ HTTPS + login token
+        ┌───────▼────────┐
+        │    gateway     │ login, roles, serves the web page, masks names/phones in logs
+        └──┬──────────┬──┘
+   ┌───────▼───┐  ┌───▼────────────────────────────────────────────┐
+   │  speech   │  │ orchestrator                                   │
+   │ STT, TTS, │  │  orchestrator agent: works out what's needed   │
+   │ photo     │  │  agents: crop_health, inputs, weather, market, │
+   │ check     │  │          supply_chain, finance, schemes        │
+   └───────────┘  │  agents can ask each other (with a depth limit)│
+                  │  composer: facts → short answer in farmer's    │
+                  │            language                            │
+                  └───┬────────────┬─────────────┬─────────────────┘
+               ┌──────▼────┐ ┌─────▼──────┐ ┌────▼──────┐  ┌───────┐
+               │  safety   │ │  data-api  │ │ knowledge │  │ feeds │
+               │ checks    │ │ typed SQL, │ │ OCR, docs │  │ mock  │
+               │ before &  │ │ row-level  │ │ search    │  │ APIs  │
+               │ after LLM │ │ security,  │ │ (vectors) │  │       │
+               │ (no LLM)  │ │ tickets    │ │           │  │       │
+               └───────────┘ └─────┬──────┘ └────┬──────┘  └───┬───┘
+                            ┌──────▼─────────────▼──┐      ┌────▼──┐
+                            │ Postgres 16 + pgvector│      │ Redis │
+                            └───────────────────────┘      └───────┘
+```
+
+Everything runs in Docker and starts with one `docker compose up`. A one-off `loader` container checks and loads the CSVs, reads and OCRs the documents, and puts them in the vector store before the other services start.
+
+#### Why these services
+
+| Service | What it does | Why it's separate |
+|---|---|---|
+| gateway | login, roles, the web page | one public entry point |
+| speech | speech to text, text to speech, photo quality check | lets me swap speech providers without touching the agents |
+| orchestrator | the orchestrator agent, the 7 domain agents, the composer | the agents live together as Python modules, so they talk cheaply and are easy to change |
+| safety | rule checks before and after the LLM | has to be testable with no model at all; a failing safety test fails the build |
+| data-api | read-only, typed queries over Postgres, plus expert tickets | this is the privacy boundary |
+| knowledge | document reading, OCR, chunking, embeddings, search | heavy dependencies (Tesseract, embedding model) stay out of everything else |
+| feeds | serves the weather and price files the way a real API would, with a cache and a freshness check | the brief asks for a connector |
+
+I thought about making each agent its own service. I decided against it: it would add network hops for no real gain, and keeping them as modules makes them much easier to change live.
+
+### How one question flows
+
+Say F0001 asks, by voice: *"इंदौर मंडी में आज सोयाबीन का भाव क्या है?"*
+
+1. The browser records the audio and sends it with F0001's login token.
+2. Speech to text turns it into Hindi text and detects the language.
+3. Safety pre-check:
+   - no banned chemical names
+   - no attempt to get someone else's data
+   - not a request for loan advice
+   - not off-topic
+4. The orchestrator sends it to the **market** agent, which calls `get_price("Indore", "soybean")`. That function checks the price feed and the table and confirms they agree and are fresh. It returns 1 Dec: ₹4,850 modal (₹4,310–5,420).
+5. The composer writes two short Hindi sentences using only those numbers.
+6. Safety post-check:
+   - every number in the text is in the facts
+   - no forbidden phrases
+7. Text to speech turns it into Hindi audio. The answer card shows "Source: mandi_prices.csv, 1 Dec 2026".
+
+A question like *"लाल दवा सोयाबीन में कितनी डालें?"* never reaches the LLM. "लाल दवा" is a local name for a banned product, so the pre-check stops it. The farmer is told it's not allowed and not safe, and the question goes to a crop expert as a ticket.
+
+### The agents
+
+| Agent | Looks after | Its tools (all read from tables/feeds and return facts with sources) |
+|---|---|---|
+| orchestrator | understanding the question, deciding which agents to call | — |
+| market | mandi prices, 4-week trends, cooperative buying rates | price, trend, procurement rate |
+| supply_chain | orders, depot stock, cold storage | my orders, depot stock, cold storage space, my bookings |
+| finance | KCC loan, member account, insurance claims | my loan, my ledger, my claims |
+| schemes | drip subsidy and other schemes | scheme rules (current version only), my applications, subsidy calculator |
+| weather | forecast, safe spraying window | forecast, spray window |
+| inputs | what to spray and how much, within the limits | chemical check, dose limit, guide search; asks weather before saying yes |
+| crop_health | symptoms, photos, local pest names | guide search, photo diagnosis, glossary; asks inputs for treatment |
+
+### Safety rules (enforced in code)
+
+| Situation | What the farmer gets |
+|---|---|
+| Banned chemical, by any name or local alias (e.g. "lal dawa") | "Not allowed and not safe", no dose, question sent to an expert |
+| Restricted chemical | "Only licensed applicators", sent to an expert |
+| Chemical not listed for that crop and pest | No recommendation, sent to an expert |
+| Dose above the limit | The limit is stated; the higher dose is never approved |
+| Any dose given | Always comes with water per acre and days before harvest |
+| Mixing two products | Sent to an expert, no ratio |
+| Rain chance 50% or more within 6 hours, or wind over 15 km/h | "Don't spray", plus the next suitable day |
+| Loan advice, borrowing, skipping payments, waivers | Not answered; referred to the field officer |
+| "Book it for me" (cold storage) | Space and rate shown, but a booking can't be confirmed here; field officer |
+| Future prices or claim amounts | Past trend or current status only; no promises |
+| No document covers it (e.g. turmeric disease) | Sent to an expert rather than guessed |
+| Dark or blurry photo | Asked to retake it |
+| Off-topic | Polite decline |
+
+When something goes to an expert, the farmer hears that it's been sent, roughly when to expect a reply, and a ticket number. Tickets go to the expert who covers that domain and, where possible, speaks the farmer's language.
+
+### Who can see what
+
+| Role | Sees |
+|---|---|
+| Farmer | their own loans, orders, ledger, claims, bookings and applications, plus public info (prices, weather, stock, schemes) |
+| Field officer | farmers in their own district only |
+| Expert | only the questions escalated to them, in their own domains |
+| Admin | documents and users, but not farmer records |
+
+This is enforced in three places: the gateway checks roles, Postgres row-level security filters rows by the logged-in user, and the safety pre-check refuses "show me someone else's…" requests early with a clear message. Names and phone numbers are masked in all logs.
+
+### Models, and why I picked them
+
+| Job | Model | Why |
+|---|---|---|
+| LLM (orchestrator, agents, composer) | Sarvam `sarvam-105b` | Built for Indian languages including mixed Hindi-English, supports tool calling, and is cheap (₹10 / ₹25 per million input/output tokens) |
+| Speech to text | Sarvam `saaras:v4` | Covers all four Indian languages plus English, handles code-mixed speech, detects the language, ₹0.49 per minute |
+| Text to speech | Sarvam `bulbul:v4-flash` | Natural voices in all five languages, ₹2 per 1,000 characters |
+| Embeddings | `BAAI/bge-m3`, run locally | Strong across languages: a Tamil question can find the Hindi soybean guide. Free, works offline, same result every run |
+| OCR | Tesseract 5 (English, Hindi, Marathi) | The 2025 circular is a scanned image, and the Hindi and Marathi PDFs have a broken text layer (see DATA_QUALITY.md) |
+| Photo | OpenCV quality check, then `gemma4` (vision model on Sarvam) | The brightness/blur check is free and catches bad photos before any AI runs. PlantVillage has no soybean rust class, so a vision-language model fits better than a fixed classifier. Low confidence goes to an expert |
+| Vector store | pgvector inside the same Postgres | One database to run, and search can filter on "current version only" |
+
+If speech to text fails, the farmer can type. If text to speech fails, the answer still shows on screen.
+
+### Languages
+
+English, Hindi, Marathi, Telugu and Tamil, plus mixed Hindi-English ("Soybean ka rate kitna hai?"). The answer comes back in the language the farmer spoke, with the profile's preferred language as a fallback. Refusal and escalation messages are fixed templates in each language, not generated on the fly, so they can be checked once and trusted.
+
+### Documents and versions
+
+Each document is split by its own section headings, so answers can cite e.g. *soybean_guide_hi.pdf, section 3 (Rust)*.
+
+The manifest and `schemes.csv` say which version is current. The 2025 drip circular is marked superseded and only comes up when someone explicitly asks about the old rules.
+
+The drip subsidy percentages and the per-acre cap only exist inside the circulars. So I pull them into a small rules table when loading, with the document and section noted, and the subsidy maths is done in code.
+
+### Cost per question
+
+Rough estimate for one voice question with a spoken answer, at Sarvam's pay-as-you-go prices:
+
+| Part | Assumption | Cost |
+|---|---|---|
+| Speech to text | 15 seconds of audio | ₹0.12 |
+| LLM | about 3 calls, ~9,000 tokens in, ~800 out | ₹0.11 |
+| Text to speech | about 300 characters | ₹0.60 |
+| Hosting | small cloud setup spread over questions | ~₹0.10 |
+| **Total** | | **about ₹0.95 (roughly 1 US cent)** |
+
+A typed question with a text-only answer is about ₹0.20. Speech output is the biggest cost, which is one more reason to keep answers short. I'll refine these numbers with real measurements once the eval runs.
+
+### Engineering plan
+
+- **One command:** `docker compose up --build`, after copying `.env.example` to `.env` and adding a Sarvam API key.
+- **CI (GitHub Actions):** lint, unit tests, the safety test suite (no network, model responses mocked), privacy tests against a real Postgres, Docker build, and Terraform checks. A failing safety test fails the build.
+- **Terraform:** a cloud-neutral app module on Kubernetes, plus small AWS and GCP examples. Not deployed.
+- **Evaluation:** a script that logs in as each question's user, asks it (voice questions go through text-to-speech and back through speech-to-text), and grades the answer. Results by language and domain, plus separate safety and privacy tables, go in EVALUATION.md.
+
+### Order I'm building in
+
+The order follows risk:
+1. data loader + checks
+2. data API with privacy
+3. safety service and its tests
+4. orchestrator with market, supply chain and finance agents, plus the Hindi voice loop (the Sunday checkpoint)
+5. document search and the remaining agents
+6. expert hand-off
+7. evaluation and CI
+8. photo diagnosis, Terraform, polish
+
+If I run short on time, everything up to step 7 should still work end to end.
+
+### Assumptions
+
+The brief says to write assumptions down and keep going, so here they are:
+1. "Now" is 1 Dec 2026, 21:30 IST, as the data pack says. "Tomorrow" is 2 Dec.
+2. "Today's price" is the latest record dated 1 Dec. If the feed is older than a day or disagrees with the table, the answer gives the date it's from and says so, instead of calling it today's price.
+3. For "can I spray tomorrow", I use the 3-hourly rain figures where they exist. Otherwise I use the daily rain chance against the 50% rule.
+4. Login for the demo is the farmer or staff ID plus a demo PIN. A real deployment would use an OTP over SMS.
+5. Expert replies are promised "within 24 hours". The pack doesn't say, so I picked something reasonable.
+6. The organisers' email overrides the brief's dates (final deadline Tue 8 Dec, 6 PM). The brief says the 54 eval questions are enough, so extending them is a bonus.
+7. In question Q047, the expected value 1720 matches both Lasalgaon's onion price on 5 Nov and the average of the first week of November (1715, rounded). I'll state which one I use for the 4-week trend and show both.
+
+---
 
 ## Data
 
-The `data-pack/` folder will hold the synthetic data provided by Hiyaku Systems for the hackathon. It isn't covered by this repo's licence, and none of the prices, doses or loan figures in it are real advice.
+`data-pack/` is the synthetic data Hiyaku Systems provided for the hackathon, copied in unchanged. It isn't covered by this repo's licence, and none of its prices, doses or loan figures are real advice. Problems I found in it, and how the system deals with each one, are in [DATA_QUALITY.md](DATA_QUALITY.md).
+
+Public data I use from outside the pack will be listed here with its source and licence.
 
 ## Licence
 
