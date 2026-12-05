@@ -35,6 +35,8 @@ cd services/loader && pip install pytest psycopg[binary] && pytest -q
 cd services/safety && pip install pytest fastapi httpx && pytest -q
 ```
 
+The privacy tests need the loaded database (`APP_DATABASE_URL` pointing at it as `kv_app`), so they run in CI. GitHub Actions runs all of these on every push, plus a lint and a Docker build. A failing safety test fails the build.
+
 ---
 
 ## Design note
