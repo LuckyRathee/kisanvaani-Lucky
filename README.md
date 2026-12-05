@@ -4,7 +4,7 @@ A voice assistant for farmers of the KrishiSathi cooperative. A farmer asks a qu
 
 This is my submission for the Hiyaku Systems intern hackathon (5–8 Dec 2026).
 
-**Status (Sat 5 Dec, night):** you can tap the mic, ask in Hindi (or Marathi, Telugu, Tamil, English) about mandi prices, your orders, depot stock, cold storage, your KCC loan, your society account or an insurance claim, and hear the answer with its source. The safety checks run before and after the LLM, and banned or restricted chemicals go to an expert as a ticket. Not built yet: the crop health, spraying, weather and schemes agents (those questions go to an expert for now), document search, photos, the eval runner, CI and Terraform.
+**Status (Sat 5 Dec, night):** you can tap the mic, ask in Hindi (or Marathi, Telugu, Tamil, English) about mandi prices, your orders, depot stock, cold storage, your KCC loan, your society account, an insurance claim, the weather, whether it's safe to spray, or how much of a product to use, and hear the answer with its source. The safety checks run before and after the LLM, and banned or restricted chemicals go to an expert as a ticket. Not built yet: the crop health and schemes agents (those questions go to an expert for now), document search, photos, the eval runner, CI and Terraform.
 
 ## Running it
 
