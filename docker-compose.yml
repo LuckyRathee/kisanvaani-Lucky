@@ -1,0 +1,58 @@
+# One command: docker compose up --build
+# Needs a .env file (copy .env.example and add your Sarvam key).
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: kisanvaani
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d kisanvaani"]
+      interval: 3s
+      retries: 30
+
+  # Runs once: builds the schema, loads the CSVs, records data problems, exits.
+  loader:
+    build: ./services/loader
+    environment:
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/kisanvaani
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+      APP_NOW: ${APP_NOW}
+    volumes:
+      - ./data-pack:/data:ro
+      - ./db:/schema:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  data-api:
+    build: ./services/data-api
+    environment:
+      DATABASE_URL: postgresql://kv_app:${APP_DB_PASSWORD}@postgres:5432/kisanvaani
+      JWT_SECRET: ${JWT_SECRET}
+      APP_NOW: ${APP_NOW}
+    depends_on:
+      loader:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      retries: 20
+
+  gateway:
+    build: ./services/gateway
+    environment:
+      DATA_API_URL: http://data-api:8000
+      JWT_SECRET: ${JWT_SECRET}
+      DEMO_PIN: ${DEMO_PIN}
+    ports:
+      - "8080:8000"
+    depends_on:
+      data-api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
