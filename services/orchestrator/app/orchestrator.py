@@ -1,0 +1,157 @@
+"""The flow for one question:
+
+1. safety pre-check (rules, no LLM). Blocked questions get a fixed reply,
+   and banned/restricted chemicals become an expert ticket.
+2. the orchestrator agent decides which domain agents are needed.
+3. those agents run (in parallel) and come back with text + facts.
+4. if more than one agent answered, the composer joins their answers.
+5. safety post-check: every number must be in the facts, no forbidden
+   phrases. One retry with the problems listed; after that, a plain reply
+   built straight from the facts.
+"""
+import asyncio
+import json
+import logging
+import os
+import time
+
+import httpx
+
+from app import llm, tools
+from app.agents import AGENTS, LANG_NAMES
+
+SAFETY = os.environ.get("SAFETY_URL", "http://safety:8000")
+DATA_API = os.environ.get("DATA_API_URL", "http://data-api:8000")
+log = logging.getLogger("orchestrator")
+http = httpx.AsyncClient(timeout=15)
+
+ROUTER_PROMPT = """You route farmers' questions for a cooperative's assistant. Today is 2026-12-01.
+Agents you can use:
+- market: mandi prices, price trends, cooperative procurement rates
+- supply_chain: input orders and deliveries, depot stock (urea, DAP, seed), cold storage space
+- finance: the asker's KCC loan, member account / ledger / balance with the society, crop insurance claims
+Reply with JSON only:
+{"agents": [...], "other_person": true/false, "off_topic": true/false, "other_domain": null or "crop_health" / "inputs" / "weather" / "schemes"}
+- agents: the agents needed (one or more). Empty if none fit.
+  Deciding whether to sell now or store needs market, supply_chain and finance (price, storage rent, loan due date).
+  Money taken from the account for an order needs supply_chain and finance.
+- other_person: true if a farmer asks about someone else's loan, account, orders or details (e.g. by a person's name). Staff asking about a farmer by ID is fine: false.
+- off_topic: true if it has nothing to do with farming or the cooperative (politics, films, sport...).
+- other_domain: if it's about crop diseases, pests, spraying, weather or government schemes, which one."""
+
+COMPOSER_PROMPT = """Several agents answered parts of a farmer's question. Join their answers into one reply in {language}, in its own script.
+2 to 4 short sentences, natural to read aloud, no markdown or lists. Use only numbers and dates that appear in the agents' answers, written exactly the same way.
+Keep IDs, status words and "field officer"/"expert" in English. Don't add advice, promises or new facts. The farmer decides."""
+
+
+async def safety_question(text: str, lang: str, user: dict) -> dict:
+    # If safety can't be reached, we don't answer at all (fail closed).
+    r = await http.post(f"{SAFETY}/check/question", json={"text": text, "lang": lang, "user": user})
+    r.raise_for_status()
+    return r.json()
+
+
+async def safety_answer(text: str, facts: list, question: str) -> list[str]:
+    r = await http.post(f"{SAFETY}/check/answer", json={"text": text, "facts": facts, "question": question})
+    r.raise_for_status()
+    return r.json()["problems"]
+
+
+async def raise_ticket(question: str, lang: str, domain: str, reason: str, user: dict, token: str) -> str | None:
+    if user["role"] != "farmer":
+        return None
+    r = await http.post(f"{DATA_API}/tickets", headers={"authorization": f"Bearer {token}"},
+                        json={"question": question, "language": lang, "domain": domain, "reason": reason})
+    return r.json().get("ticket_id") if r.status_code == 200 else None
+
+
+async def route(question: str, usage: llm.Usage) -> dict:
+    msg = await llm.chat([{"role": "system", "content": ROUTER_PROMPT},
+                          {"role": "user", "content": question}], usage, json_mode=True)
+    try:
+        plan = json.loads(msg.get("content") or "{}")
+    except ValueError:
+        plan = {}
+    plan["agents"] = [a for a in plan.get("agents") or [] if a in AGENTS]
+    return plan
+
+
+def fallback_text(facts: list, lang: str) -> str:
+    """Used only if the LLM's answer fails the checks twice: the facts, plainly."""
+    head = {"hi": "मुझे यह जानकारी मिली:", "mr": "मला ही माहिती मिळाली:", "te": "నాకు దొరికిన సమాచారం:",
+            "ta": "எனக்குக் கிடைத்த தகவல்:"}.get(lang, "Here is what I found:")
+    parts = [f"{f['name'].replace('_', ' ')} {f['value']}" for f in facts[:8]]
+    return head + " " + "; ".join(parts) + "."
+
+
+async def answer(question: str, lang: str, user: dict, token: str, say) -> dict:
+    """say(key, lang, **values) gives the fixed messages (from the safety service's templates)."""
+    t0 = time.time()
+    usage = llm.Usage()
+    out = {"question": question, "lang": lang, "agents": [], "facts": [], "ticket": None}
+
+    # 1. safety pre-check
+    d = await safety_question(question, lang, user)
+    if d["action"] != "allow":
+        out.update(text=d["message"], decision=d["reason"], facts=d.get("facts", []))
+        if d["action"] == "escalate":
+            out["ticket"] = await raise_ticket(question, lang, d.get("escalate_domain") or "inputs", d["reason"], user, token)
+        return finish(out, usage, t0, say)
+
+    # 2. orchestrator agent picks the agents
+    plan = await route(question, usage)
+    log.info("route: %s", plan)
+    if plan.get("other_person") and user["role"] == "farmer":
+        out.update(text=say("other_person", lang), decision="other_person")
+        return finish(out, usage, t0, say)
+    if plan.get("off_topic") and not plan["agents"]:
+        out.update(text=say("off_topic", lang), decision="off_topic")
+        return finish(out, usage, t0, say)
+    if not plan["agents"]:
+        # crop health, spraying, weather and schemes agents aren't built yet:
+        # send it to an expert rather than guess
+        domain = plan.get("other_domain") or "crop_health"
+        out.update(text=say("escalated", lang), decision="no_agent")
+        out["ticket"] = await raise_ticket(question, lang, domain, "no_agent_for_this_yet", user, token)
+        return finish(out, usage, t0, say)
+
+    # 3 + 4 + 5
+    feedback = None
+    for attempt in range(2):
+        try:
+            results = await asyncio.gather(*[AGENTS[a].run(question, lang, user, token, usage, feedback)
+                                             for a in plan["agents"]])
+        except tools.NotAllowed:
+            out.update(text=say("not_found", lang), decision="not_visible")
+            return finish(out, usage, t0, say)
+        facts = [f for r in results for f in r["facts"]]
+        evidence = [{"name": "tool_result", "value": e} for r in results for e in r["evidence"]]
+        evidence.append({"name": "today", "value": "2026-12-01"})
+        text = results[0]["text"] if len(results) == 1 else await compose(question, lang, results, usage)
+        problems = await safety_answer(text, facts + evidence, question) if text else ["empty answer"]
+        out["agents"] = [{"agent": r["agent"], "tools": r["tools_used"]} for r in results]
+        out["facts"] = facts
+        if not problems:
+            out.update(text=text, decision="answered", retries=attempt)
+            return finish(out, usage, t0, say)
+        log.info("answer rejected (%s), attempt %d", problems, attempt + 1)
+        feedback = ("Your last answer was rejected: " + "; ".join(problems) +
+                    ". Answer again using only numbers from the tool results, with no promises.")
+    out.update(text=fallback_text(out["facts"], lang), decision="fallback_from_facts", problems=problems)
+    return finish(out, usage, t0, say)
+
+
+async def compose(question: str, lang: str, results: list[dict], usage: llm.Usage) -> str:
+    parts = "\n".join(f"[{r['agent']}] {r['text']}" for r in results if r["text"])
+    msg = await llm.chat([{"role": "system", "content": COMPOSER_PROMPT.format(language=LANG_NAMES.get(lang, "English"))},
+                          {"role": "user", "content": f"Question: {question}\n\nAgents' answers:\n{parts}"}], usage)
+    return (msg.get("content") or "").strip()
+
+
+def finish(out: dict, usage: llm.Usage, t0: float, say) -> dict:
+    out["sources"] = sorted({f["source"] for f in out["facts"] if f.get("source")})
+    out["as_of"] = sorted({str(f["as_of"])[:10] for f in out["facts"] if f.get("as_of")})[-1:] or None
+    out["usage"] = {"llm_calls": usage.calls, "prompt_tokens": usage.prompt,
+                    "completion_tokens": usage.completion, "llm_cost_rs": usage.cost_rs()}
+    out["seconds"] = round(time.time() - t0, 2)
+    return out
