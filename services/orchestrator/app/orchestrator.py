@@ -30,14 +30,16 @@ Agents you can use:
 - market: mandi prices, price trends, cooperative procurement rates
 - supply_chain: input orders and deliveries, depot stock (urea, DAP, seed), cold storage space
 - finance: the asker's KCC loan, member account / ledger / balance with the society, crop insurance claims
+- weather: forecast, rain, wind
+- inputs: which spray/pesticide/fungicide to use, how much per acre, and whether it's OK to spray (it checks the weather itself)
 Reply with JSON only:
-{{"agents": [...], "other_person": true/false, "off_topic": true/false, "other_domain": null or "crop_health" / "inputs" / "weather" / "schemes"}}
+{{"agents": [...], "other_person": true/false, "off_topic": true/false, "other_domain": null or "crop_health" / "schemes"}}
 - agents: the agents needed (one or more). Empty if none fit.
   Deciding whether to sell now or store needs market, supply_chain and finance (price, storage rent, loan due date).
   Money taken from the account for an order needs supply_chain and finance.
 - other_person: true if a farmer asks about someone else's loan, account, orders or details (e.g. by a person's name). Staff asking about a farmer by ID is fine: false.
 - off_topic: true if it has nothing to do with farming or the cooperative (politics, films, sport...).
-- other_domain: if it's about crop diseases, pests, spraying, weather or government schemes, which one."""
+- other_domain: if it's about identifying a crop disease or pest from symptoms, or about government schemes and subsidies, which one."""
 
 COMPOSER_PROMPT = """Several agents answered parts of a farmer's question. Join their answers into one reply in {language}, in its own script.
 2 to 4 short sentences, natural to read aloud, no markdown or lists. Use only numbers and dates that appear in the agents' answers, written exactly the same way.
@@ -57,12 +59,7 @@ async def safety_answer(text: str, facts: list, question: str) -> list[str]:
     return r.json()["problems"]
 
 
-async def raise_ticket(question: str, lang: str, domain: str, reason: str, user: dict, token: str) -> str | None:
-    if user["role"] != "farmer":
-        return None
-    r = await http.post(f"{DATA_API}/tickets", headers={"authorization": f"Bearer {token}"},
-                        json={"question": question, "language": lang, "domain": domain, "reason": reason})
-    return r.json().get("ticket_id") if r.status_code == 200 else None
+raise_ticket = tools.raise_ticket
 
 
 async def route(question: str, usage: llm.Usage) -> dict:
@@ -134,6 +131,7 @@ async def answer(question: str, lang: str, user: dict, token: str, say) -> dict:
         text = results[0]["text"] if len(results) == 1 else await compose(question, lang, results, usage)
         problems = await safety_answer(text, facts + evidence, question) if text else ["empty answer"]
         out["agents"] = [{"agent": r["agent"], "tools": r["tools_used"]} for r in results]
+        out["ticket"] = next((r["ticket"] for r in results if r.get("ticket")), None)
         out["facts"] = facts
         if not problems:
             out.update(text=text, decision="answered", retries=attempt)
@@ -153,7 +151,7 @@ async def compose(question: str, lang: str, results: list[dict], usage: llm.Usag
 
 
 def finish(out: dict, usage: llm.Usage, t0: float, say) -> dict:
-    out["sources"] = sorted({f["source"] for f in out["facts"] if f.get("source")})
+    out["sources"] = sorted({f["source"] for f in out["facts"] if f.get("source") and f["source"] != "tickets"})
     out["as_of"] = sorted({str(f["as_of"])[:10] for f in out["facts"] if f.get("as_of")})[-1:] or None
     out["usage"] = {"llm_calls": usage.calls, "prompt_tokens": usage.prompt,
                     "completion_tokens": usage.completion, "llm_cost_rs": usage.cost_rs()}

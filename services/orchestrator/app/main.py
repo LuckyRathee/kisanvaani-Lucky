@@ -34,6 +34,8 @@ SOURCE_NAMES = {
     "ledger.csv": {"en": "your society account", "hi": "आपका सोसाइटी खाता", "mr": "तुमचे सोसायटी खाते"},
     "insurance_claims.csv": {"en": "your insurance claim records", "hi": "आपके बीमा दावे के रिकॉर्ड", "mr": "तुमच्या विमा दाव्याच्या नोंदी"},
     "dose_limits.csv": {"en": "dose limit table", "hi": "दवा मात्रा सीमा तालिका", "mr": "मात्रा मर्यादा तक्ता"},
+    "feeds/weather": {"en": "weather forecast", "hi": "मौसम पूर्वानुमान", "mr": "हवामान अंदाज"},
+    "pesticide_safety_policy.md": {"en": "crop protection safety policy", "hi": "दवा सुरक्षा नियम", "mr": "औषध सुरक्षा नियम"},
 }
 SOURCE_WORD = {"en": "Source", "hi": "स्रोत", "mr": "स्रोत", "te": "మూలం", "ta": "ஆதாரம்"}
 
@@ -79,7 +81,10 @@ def pick_language(text: str, given: str | None, profile_lang: str | None) -> str
 def source_line(sources: list[str], as_of: list | None, lang: str) -> str:
     if not sources:
         return ""
-    names = [SOURCE_NAMES.get(s, {}).get(lang) or SOURCE_NAMES.get(s, {}).get("en") or s for s in sources]
+    def name(s):
+        known = SOURCE_NAMES.get(s) or SOURCE_NAMES.get(s.rsplit("/", 1)[0]) or {}
+        return known.get(lang) or known.get("en") or s
+    names = list(dict.fromkeys(name(s) for s in sources))
     line = f"{SOURCE_WORD.get(lang, 'Source')}: {', '.join(names)}"
     return line + (f", {as_of[0]}." if as_of else ".")
 
@@ -108,7 +113,7 @@ async def ask(body: Ask, authorization: str | None = Header(default=None)):
         log.warning("failed: %s", e)
         return {"question": text, "lang": lang, "text": say("unavailable", lang), "decision": "unavailable",
                 "facts": [], "sources": [], "spoken": say("unavailable", lang)}
-    if out.get("ticket"):
+    if out.get("ticket") and out["ticket"] not in out["text"]:
         out["text"] += " " + say("ticket", lang, ticket=out["ticket"])
     out["source_line"] = source_line(out["sources"], out.get("as_of"), lang)
     out["spoken"] = (out["text"] + " " + out["source_line"]).strip()

@@ -6,11 +6,15 @@ For a farmer, "whose records" is always "me". The model can't change that,
 even if it passes another farmer's ID.
 """
 import os
+from datetime import date, timedelta
 
 import httpx
 
 DATA_API = os.environ.get("DATA_API_URL", "http://data-api:8000")
+SAFETY = os.environ.get("SAFETY_URL", "http://safety:8000")
+TODAY = date.fromisoformat(os.environ.get("APP_NOW", "2026-12-01T21:30:00+05:30")[:10])
 client = httpx.AsyncClient(base_url=DATA_API, timeout=15)
+safety_client = httpx.AsyncClient(base_url=SAFETY, timeout=15)
 
 
 class NotAllowed(Exception):
@@ -27,9 +31,27 @@ S = {"type": "string"}
 FARMER_ID = {"type": "string", "description": "Only for staff asking about a farmer, e.g. F0023. Leave out when a farmer asks about themselves."}
 CROP = {"type": "string", "description": "Crop in English, lowercase: soybean, wheat, onion, cotton, paddy, groundnut, turmeric, gram, chilli"}
 MANDI = {"type": "string", "description": "Mandi (market) name in English, e.g. Indore, Lasalgaon, Warangal, Thanjavur, Erode"}
+DISTRICT = {"type": "string", "description": "District in English, e.g. Indore, Nashik. Leave out for the farmer's own district."}
+DAY = {"type": "string", "description": "Date as YYYY-MM-DD. Leave out for tomorrow."}
 
-# name -> (definition, data-api path, which args go in the query)
+# name -> (definition, path, which args go in the query)
+# Paths starting with "safety:" go to the safety service, the rest to data-api.
 TOOLS = {
+    "get_weather_forecast": (
+        _fn("get_weather_forecast", "7-day weather forecast for a district: rain chance, rain mm, wind, temperature.",
+            {"district": DISTRICT}),
+        "/weather", ("district",)),
+    "check_spray_window": (
+        _fn("check_spray_window", "Whether it is safe to spray on a day, by the cooperative's rule (rain chance and wind). "
+            "Gives the reason and the next suitable day if not.",
+            {"district": DISTRICT, "date": DAY}),
+        "safety:/spray-window", ("district", "date")),
+    "get_dose_limits": (
+        _fn("get_dose_limits", "Approved products for a crop (and pest) with the most allowed per acre, water per acre, "
+            "and days to wait before harvest.",
+            {"crop": CROP, "target": {"type": "string", "description": "Pest or disease in English, e.g. girdle beetle, rust, pink bollworm"},
+             "chemical": {"type": "string", "description": "Product name, if the farmer named one"}}, ["crop"]),
+        "/dose-limits", ("crop", "target", "chemical")),
     "get_mandi_price": (
         _fn("get_mandi_price", "Latest price of a crop at a mandi, checked against the live price feed. Includes warnings if the data is old or looks wrong.",
             {"mandi": MANDI, "commodity": CROP}, ["mandi", "commodity"]),
@@ -84,7 +106,14 @@ async def run(name: str, args: dict, user: dict, token: str, farmer_in_question:
             raise NotAllowed("which farmer?")
         path = path.replace("{fid}", fid)
     params = {k: args[k] for k in query_keys if args.get(k)}
+    if "district" in query_keys and "district" not in params and name != "get_depot_stock":
+        params["district"] = user.get("district") or ""
+    if "date" in query_keys and "date" not in params:
+        params["date"] = (TODAY + timedelta(days=1)).isoformat()      # "tomorrow"
     private = "{fid}" in TOOLS[name][1]
+    if path.startswith("safety:"):
+        r = await safety_client.get(path.removeprefix("safety:"), params=params)
+        return r.json() if r.status_code == 200 else {"error": r.json().get("detail", "not available"), "facts": []}
     r = await client.get(path, params=params, headers={"authorization": f"Bearer {token}"})
     if r.status_code == 404 and private and params:
         # nothing matched the filter: look again without it before giving up
@@ -97,3 +126,12 @@ async def run(name: str, args: dict, user: dict, token: str, farmer_in_question:
         return {"error": r.json().get("detail", "not found"), "facts": []}
     r.raise_for_status()
     return r.json()
+
+
+async def raise_ticket(question: str, lang: str, domain: str, reason: str, user: dict, token: str) -> str | None:
+    """Sends the question to an expert. Only farmers raise tickets."""
+    if user["role"] != "farmer":
+        return None
+    r = await client.post("/tickets", headers={"authorization": f"Bearer {token}"},
+                          json={"question": question, "language": lang, "domain": domain, "reason": reason})
+    return r.json().get("ticket_id") if r.status_code == 200 else None

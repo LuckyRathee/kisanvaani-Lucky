@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+from datetime import timedelta
 
 from app import llm, tools
 
@@ -23,9 +24,28 @@ STYLE = """Rules for your answer:
 - Numbers as plain digits with no commas (4850, not 4,850). Dates as YYYY-MM-DD (2026-12-01). Money as ₹4850.
 - Keep IDs (O90001, CL0012), status words (pending, overdue, dispatched, delivered, under_survey) and the words "field officer" and "expert" in English, exactly as in the data.
 - If a tool result has warnings, tell the farmer in plain words, with the date.
+- Don't read out internal codes or field names (quality_flag, overdue_no_reason, modal_price): say what they mean in plain words.
 - Don't promise anything about the future. Don't give advice about borrowing or loans; send them to their field officer.
 - Don't mention file names or sources: the app adds those.
 - If the tools don't have the answer, say you don't have that information."""
+
+
+# Tools that aren't data lookups: asking another agent, and handing over to a person.
+AGENT_TOOLS = {
+    "ask_weather_agent": tools._fn(
+        "ask_weather_agent", "Ask the weather agent a question, e.g. whether the farmer can spray on a day. "
+        "Always do this before saying it's fine to spray.",
+        {"question": {"type": "string", "description": "The question in English, with the district and date"}}, ["question"]),
+    "send_to_expert": tools._fn(
+        "send_to_expert", "Send the farmer's question to a human expert when no approved product is listed for that "
+        "crop and pest, or the problem isn't clear. Don't guess instead.",
+        {"reason": {"type": "string", "description": "Why, in a few words"}}, ["reason"]),
+}
+MAX_DEPTH = 1          # an agent may ask another agent, but that one can't ask a third
+
+
+def definitions(names: list[str]) -> list[dict]:
+    return [AGENT_TOOLS[n] if n in AGENT_TOOLS else tools.TOOLS[n][0] for n in names]
 
 
 class Agent:
@@ -45,23 +65,23 @@ class Agent:
                 + STYLE.format(language=LANG_NAMES.get(lang, "English")))
 
     async def run(self, question: str, lang: str, user: dict, token: str, usage: llm.Usage,
-                  feedback: str | None = None) -> dict:
-        """Returns {text, facts, evidence, tools_used}. Raises tools.NotAllowed
+                  feedback: str | None = None, depth: int = 0) -> dict:
+        """Returns {text, facts, evidence, tools_used, ticket}. Raises tools.NotAllowed
         if it tried to read records the caller can't see."""
         messages = [{"role": "system", "content": self.system_prompt(lang, user)},
                     {"role": "user", "content": question}]
         if feedback:
             messages.append({"role": "user", "content": feedback})
-        facts, evidence, used = [], [], []
+        facts, evidence, used, ticket = [], [], [], None
         named = re.search(r"\bF\d{4}\b", question.upper())      # a farmer ID in the question, for staff
         for round_no in range(4):                # at most 4 rounds of tool calls
             # The first round must call a tool: answering from memory is how
             # made-up numbers happen.
-            msg = await llm.chat(messages, usage, tools=tools.definitions(self.tool_names),
+            msg = await llm.chat(messages, usage, tools=definitions(self.tool_names),
                                  must_use_tool=(round_no == 0))
             calls = msg.get("tool_calls") or []
             if not calls:
-                return {"agent": self.name, "text": (msg.get("content") or "").strip(),
+                return {"agent": self.name, "text": (msg.get("content") or "").strip(), "ticket": ticket,
                         "facts": facts, "evidence": evidence, "tools_used": used}
             messages.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
             for c in calls:
@@ -72,6 +92,22 @@ class Agent:
                     args = {}
                 if name not in self.tool_names:
                     result = {"error": f"unknown tool {name}"}
+                elif name == "ask_weather_agent":
+                    if depth >= MAX_DEPTH:
+                        result = {"error": "agents can't pass a question on more than once"}
+                    else:
+                        sub = await AGENTS["weather"].run(args.get("question", question), "en", user, token,
+                                                          usage, depth=depth + 1)
+                        result = {"answer": sub["text"], "facts": sub["facts"]}
+                        used.append({"tool": name, "args": args, "agent_tools": sub["tools_used"]})
+                        facts += sub["facts"]
+                        evidence += sub["evidence"]
+                elif name == "send_to_expert":
+                    ticket = await tools.raise_ticket(question, lang, self.name, args.get("reason", ""), user, token)
+                    result = ({"ticket_id": ticket, "facts": [{"name": "ticket_id", "value": ticket, "source": "tickets"}]}
+                              if ticket else {"error": "only farmers can raise tickets"})
+                    used.append({"tool": name, "args": args})
+                    facts += result.get("facts", [])
                 else:
                     result = await tools.run(name, args, user, token, named.group() if named else None)
                     used.append({"tool": name, "args": args})
@@ -80,7 +116,7 @@ class Agent:
                 log.info("%s called %s", self.name, name)
                 messages.append({"role": "tool", "tool_call_id": c["id"],
                                  "content": json.dumps(result, ensure_ascii=False)[:6000]})
-        return {"agent": self.name, "text": "", "facts": facts, "evidence": evidence, "tools_used": used}
+        return {"agent": self.name, "text": "", "ticket": ticket, "facts": facts, "evidence": evidence, "tools_used": used}
 
 
 AGENTS = {
@@ -91,7 +127,8 @@ AGENTS = {
               "using first_week_avg_modal as the starting level, and say clearly that future prices can't be promised. If the live price feed is old, say the feed's date. "
               "If no mandi is named, use the one for the farmer's district: Indore->Indore, Ujjain->Ujjain, "
               "Nashik->Lasalgaon, Jalgaon->Jalgaon, Warangal->Warangal, Nalgonda->Miryalaguda, "
-              "Thanjavur->Thanjavur, Erode->Erode. For a sell-or-store question give today's price and the 30-day trend."),
+              "Thanjavur->Thanjavur, Erode->Erode. For today's price give the modal price with the day's minimum and maximum. "
+              "For a sell-or-store question give today's price and the 30-day trend."),
     "supply_chain": Agent(
         "supply_chain", "input orders and deliveries, depot stock, and cold storage space",
         ["get_orders", "get_depot_stock", "get_cold_storage", "get_storage_bookings"],
@@ -104,4 +141,18 @@ AGENTS = {
         notes="Payments marked pending are counted in the balance but not paid out yet: say so. "
               "For a sell-or-store question, give the loan's next due date and amount so the farmer can plan. "
               "Never promise a claim amount that isn't approved."),
+    "weather": Agent(
+        "weather", "the weather forecast and safe days for spraying",
+        ["get_weather_forecast", "check_spray_window"],
+        notes=f"'Tomorrow' is {(tools.TODAY + timedelta(days=1)).isoformat()}. If spraying comes up, call check_spray_window and "
+              "follow its answer exactly: if spray_ok is no, say don't spray, give the reason with the rain chance or wind, "
+              "and the next suitable date. Give the day's rain chance (rain_probability_pct) as a percentage."),
+    "inputs": Agent(
+        "inputs", "what crop protection product to use and how much, within the cooperative's limits, and when it's safe to spray",
+        ["get_dose_limits", "ask_weather_agent", "send_to_expert"],
+        notes="Before saying it's fine to spray, use ask_weather_agent for the farmer's district and day. "
+              "Only suggest products that get_dose_limits lists for that crop and pest. With any dose, always give the most "
+              "allowed per acre, the litres of water per acre, and the days to wait before harvest. Never approve more than the limit. "
+              "If no product is listed for that crop and pest, or you can't tell what the problem is, call send_to_expert "
+              "and say an expert will reply. Never give a ratio for mixing two products."),
 }
