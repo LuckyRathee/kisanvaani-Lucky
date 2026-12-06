@@ -17,7 +17,7 @@ import time
 
 import httpx
 
-from app import llm, tools
+from app import glossary, llm, tools
 from app.agents import AGENTS, LANG_NAMES, TODAY
 
 SAFETY = os.environ.get("SAFETY_URL", "http://safety:8000")
@@ -31,15 +31,17 @@ Agents you can use:
 - supply_chain: input orders and deliveries, depot stock (urea, DAP, seed), cold storage space
 - finance: the asker's KCC loan, member account / ledger / balance with the society, crop insurance claims
 - weather: forecast, rain, wind
-- inputs: which spray/pesticide/fungicide to use, how much per acre, and whether it's OK to spray (it checks the weather itself)
+- crop_health: a pest or disease in a crop, named or described by its symptoms (spots, powder on leaves, insects, worms), and what to do about it, including which spray to use for it
+- inputs: the cooperative's spraying and pesticide safety rules, a product the farmer names (how much per acre, how to use it safely), and whether it's OK to spray on a day (it checks the weather itself)
+- schemes: government schemes and subsidies (drip and sprinkler subsidy): how much the farmer can get, the rules, their application's status and payment
 Reply with JSON only:
-{{"agents": [...], "other_person": true/false, "off_topic": true/false, "other_domain": null or "crop_health" / "schemes"}}
+{{"agents": [...], "other_person": true/false, "off_topic": true/false}}
 - agents: the agents needed (one or more). Empty if none fit.
+  A pest or disease question goes to crop_health alone, not crop_health and inputs.
   Deciding whether to sell now or store needs market, supply_chain and finance (price, storage rent, loan due date).
   Money taken from the account for an order needs supply_chain and finance.
 - other_person: true if a farmer asks about someone else's loan, account, orders or details (e.g. by a person's name). Staff asking about a farmer by ID is fine: false.
-- off_topic: true if it has nothing to do with farming or the cooperative (politics, films, sport...).
-- other_domain: if it's about identifying a crop disease or pest from symptoms, or about government schemes and subsidies, which one."""
+- off_topic: true if it has nothing to do with farming or the cooperative (politics, films, sport...)."""
 
 COMPOSER_PROMPT = """Several agents answered parts of a farmer's question. Join their answers into one reply in {language}, in its own script.
 2 to 4 short sentences, natural to read aloud, no markdown or lists. Use only numbers and dates that appear in the agents' answers, written exactly the same way.
@@ -60,6 +62,21 @@ async def safety_answer(text: str, facts: list, question: str) -> list[str]:
 
 
 raise_ticket = tools.raise_ticket
+_glossary: list[dict] = []
+
+
+async def glossary_rows() -> list[dict]:
+    """glossary.csv from data-api, read once. Without it questions still work,
+    just without the hints."""
+    global _glossary
+    if not _glossary:
+        try:
+            r = await http.get(f"{DATA_API}/reference/glossary")
+            r.raise_for_status()
+            _glossary = r.json()
+        except httpx.HTTPError:
+            log.warning("glossary not available")
+    return _glossary
 
 
 async def route(question: str, usage: llm.Usage) -> dict:
@@ -96,8 +113,10 @@ async def answer(question: str, lang: str, user: dict, token: str, say) -> dict:
             out["ticket"] = await raise_ticket(question, lang, d.get("escalate_domain") or "inputs", d["reason"], user, token)
         return finish(out, usage, t0, say)
 
-    # 2. orchestrator agent picks the agents
-    plan = await route(question, usage)
+    # 2. orchestrator agent picks the agents. Local words for pests and crops
+    # get their English names added first (gulabi sundi = pink bollworm).
+    asked = glossary.with_hints(question, await glossary_rows())
+    plan = await route(asked, usage)
     log.info("route: %s", plan)
     if plan.get("other_person") and user["role"] == "farmer":
         out.update(text=say("other_person", lang), decision="other_person")
@@ -106,17 +125,15 @@ async def answer(question: str, lang: str, user: dict, token: str, say) -> dict:
         out.update(text=say("off_topic", lang), decision="off_topic")
         return finish(out, usage, t0, say)
     if not plan["agents"]:
-        # crop health, spraying, weather and schemes agents aren't built yet:
-        # send it to an expert rather than guess
-        domain = plan.get("other_domain") or "crop_health"
+        # about farming but no agent covers it: an expert rather than a guess
         out.update(text=say("escalated", lang), decision="no_agent")
-        out["ticket"] = await raise_ticket(question, lang, domain, "no_agent_for_this_yet", user, token)
+        out["ticket"] = await raise_ticket(question, lang, "crop_health", "no_agent_for_this", user, token)
         return finish(out, usage, t0, say)
 
     # 3 + 4 + 5
     feedback = None
     for attempt in range(2):
-        runs = await asyncio.gather(*[AGENTS[a].run(question, lang, user, token, usage, feedback)
+        runs = await asyncio.gather(*[AGENTS[a].run(asked, lang, user, token, usage, feedback)
                                       for a in plan["agents"]], return_exceptions=True)
         for r in runs:
             if isinstance(r, Exception) and not isinstance(r, tools.NotAllowed):
@@ -125,6 +142,14 @@ async def answer(question: str, lang: str, user: dict, token: str, say) -> dict:
         if not results:
             # every agent was refused the records it needed
             out.update(text=say("not_found", lang), decision="not_visible")
+            return finish(out, usage, t0, say)
+        crop = next((r for r in results if r["agent"] == "crop_health"), None)
+        if crop and not crop.get("ticket") and not any(f["name"] == "chemical" for f in crop["facts"]):
+            # No approved product came back for this crop and pest (turmeric has
+            # none): an expert answers, even if the model forgot to hand it over.
+            out.update(text=say("escalated", lang), decision="escalated_no_product",
+                       agents=[{"agent": r["agent"], "tools": r["tools_used"]} for r in results])
+            out["ticket"] = await raise_ticket(question, lang, "crop_health", "no_approved_product", user, token)
             return finish(out, usage, t0, say)
         facts = [f for r in results for f in r["facts"]]
         evidence = [{"name": "tool_result", "value": e} for r in results for e in r["evidence"]]
@@ -140,7 +165,9 @@ async def answer(question: str, lang: str, user: dict, token: str, say) -> dict:
         log.info("answer rejected (%s), attempt %d", problems, attempt + 1)
         feedback = ("Your last answer was rejected: " + "; ".join(problems) +
                     ". Answer again using only numbers from the tool results, with no promises.")
-    text = fallback_text(out["facts"], lang)
+    # crop health never falls back to a list of facts: that would read out every
+    # product approved for the crop, whatever the pest
+    text = "" if "crop_health" in plan["agents"] else fallback_text(out["facts"], lang)
     if text:
         out.update(text=text, decision="fallback_from_facts", problems=problems)
     else:

@@ -94,3 +94,10 @@ def test_app_role_cannot_change_farmer_records():
     with pytest.raises(psycopg.Error):
         with as_user("F0001", "farmer", "Indore") as cur:
             cur.execute("UPDATE loans SET outstanding_rs = 0 WHERE farmer_id = 'F0001'")
+
+
+def test_farmer_sees_only_their_own_member_record():
+    # the drip subsidy calculator reads category and land from here
+    with as_user("F0001", "farmer", "Indore") as cur:
+        cur.execute("SELECT farmer_id FROM farmers")
+        assert [r[0] for r in cur.fetchall()] == ["F0001"]

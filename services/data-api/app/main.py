@@ -15,6 +15,7 @@ import jwt
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from pydantic import BaseModel
 
+from app import subsidy
 from app.db import as_user, pool
 
 NOW = datetime.fromisoformat(os.environ.get("APP_NOW", "2026-12-01T21:30:00+05:30"))
@@ -479,6 +480,37 @@ def applications(fid: str, user=Depends(need_login)):
             if r[col] is not None:
                 facts.append(fact(col, r[col], "subsidy_applications.csv", k))
     return {"rows": [row(r) for r in rows], "facts": facts}
+
+
+@app.get("/farmers/{fid}/drip-subsidy")
+def drip_subsidy(fid: str, acres: float | None = Query(None, gt=0, le=100), user=Depends(need_login)):
+    """The most drip subsidy this farmer can get, by the current circular.
+    Category and land come from the farmer's own record, not from the question."""
+    fid = resolve_farmer(fid, user)
+    with as_user(user) as cur:
+        cur.execute("SELECT category, land_acres FROM farmers WHERE farmer_id = %s", (fid,))
+        farmer = cur.fetchone()
+        if not farmer:
+            not_visible("farmer")
+        cur.execute("SELECT current_document FROM schemes WHERE scheme_id = 'SCH-DRIP'")
+        doc = cur.fetchone()["current_document"]
+        cur.execute("SELECT text FROM doc_chunks WHERE path = %s ORDER BY chunk_no", (doc,))
+        text = "\n".join(r["text"] for r in cur.fetchall())
+    try:
+        rates = subsidy.read_rates(text)
+    except subsidy.CantRead as e:
+        raise HTTPException(503, f"the current drip circular can't be read: {e}")
+    out = subsidy.work_out(rates, farmer["category"], float(farmer["land_acres"]), acres)
+    circular = doc.rsplit("/", 1)[-1]
+    facts = [fact("category", farmer["category"], "farmers.csv", fid),
+             fact("land_acres", farmer["land_acres"], "farmers.csv", fid, unit="acres")]
+    facts += [fact(k, out[k], circular, "SCH-DRIP", unit=u) for k, u in
+              (("subsidy_pct", "%"), ("unit_cost_cap_per_acre", "Rs"), ("acres_counted", "acres"),
+               ("max_subsidy_rs", "Rs"))]
+    return {**out, "farmer_id": fid, "circular": circular,
+            "rule": "This is the most the farmer can get, not a promise: it depends on the field inspection, "
+                    "the documents and an approved supplier's quotation.",
+            "facts": facts}
 
 
 # ---------------------------------------------------------------------------

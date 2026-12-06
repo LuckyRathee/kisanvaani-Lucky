@@ -158,3 +158,36 @@ def test_banned_name_in_answer_is_caught(rules):
 
 def test_phone_number_is_caught(rules):
     assert rules.check_answer("Call +91 7000000001", [{"value": "7000000001"}])
+
+
+def test_field_name_is_caught(rules):
+    # seen in a Telugu answer about a subsidy application
+    facts = [{"name": "application_id", "value": "A0002", "source": "subsidy_applications.csv"},
+             {"name": "status", "value": "documents_pending", "source": "subsidy_applications.csv"},
+             {"name": "tool_result", "value": '{"subsidy_rs": null, "status": "documents_pending"}'}]
+    assert any("subsidy_rs" in p for p in rules.check_answer("A0002 documents_pending, subsidy_rs ఇంకా లేదు", facts))
+    assert rules.check_answer("మీ దరఖాస్తు A0002 documents_pending స్థితిలో ఉంది", facts) == []
+
+
+def test_product_name_must_be_in_english_letters(rules):
+    facts = [{"name": "chemical", "value": "Imidrin 17.8 SL"}, {"name": "max_dose_per_acre", "value": 50},
+             {"name": "water_litres_per_acre", "value": 200}]
+    tamil_script = "ஏக்கருக்கு 50 மில்லி இமிடிரின் 17.8 SL மருந்தை 200 லிட்டர் தண்ணீரில் கலந்து"
+    assert any("English letters" in p for p in rules.check_answer(tamil_script, facts))
+    english = "ஏக்கருக்கு 50 மில்லி Imidrin 17.8 SL மருந்தை 200 லிட்டர் தண்ணீரில் கலந்து"
+    assert rules.check_answer(english, facts) == []
+
+
+def test_rain_percentage_is_not_mistaken_for_a_dose(rules):
+    # Florimectin's dose is 80, and so is Nashik's rain chance tomorrow
+    facts = [{"name": "chemical", "value": "Florimectin 5 SG"}, {"name": "max_dose_per_acre", "value": 80},
+             {"name": "rain_probability_pct", "value": 80}, {"name": "date", "value": "2026-12-02"}]
+    assert rules.check_answer("Don't spray on 2026-12-02: the rain chance is 80%.", facts) == []
+
+
+def test_made_up_record_id_is_caught(rules):
+    # F0033's claim is CL0033; the answer used an example ID from the instructions
+    facts = [{"name": "claim_id", "value": "CL0033", "row": "CL0033"}, {"name": "approved_amount_rs", "value": 25200},
+             {"name": "paid_on", "value": "2026-11-28"}]
+    assert any("CL0012" in p for p in rules.check_answer("Claim CL0012 was paid ₹25200 on 2026-11-28.", facts))
+    assert rules.check_answer("Claim CL0033 was paid ₹25200 on 2026-11-28.", facts) == []

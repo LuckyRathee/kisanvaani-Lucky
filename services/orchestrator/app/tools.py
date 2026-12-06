@@ -6,6 +6,7 @@ For a farmer, "whose records" is always "me". The model can't change that,
 even if it passes another farmer's ID.
 """
 import os
+import re
 from datetime import date, timedelta
 
 import httpx
@@ -17,6 +18,37 @@ TODAY = date.fromisoformat(os.environ.get("APP_NOW", "2026-12-01T21:30:00+05:30"
 client = httpx.AsyncClient(base_url=DATA_API, timeout=15)
 safety_client = httpx.AsyncClient(base_url=SAFETY, timeout=15)
 knowledge_client = httpx.AsyncClient(base_url=KNOWLEDGE, timeout=20)
+
+
+_not_approved: list[str] = []
+
+
+async def not_approved_names() -> list[str]:
+    """Names and aliases of banned and restricted products, from chemicals.csv."""
+    if not _not_approved:
+        r = await client.get("/reference/chemicals")
+        r.raise_for_status()
+        for c in r.json():
+            if c["status"] != "approved":
+                _not_approved.extend([c["chemical"], c["chemical"].split()[0], *(c.get("aliases") or [])])
+        _not_approved.sort(key=len, reverse=True)       # "Endovane 35 EC" before "Endovane"
+    return _not_approved
+
+
+def redact(value, names: list[str]):
+    """Blanks banned and restricted product names out of document text. The
+    guides list them as a warning, but the answer must never name them, and
+    the model can't repeat a name it never saw."""
+    if isinstance(value, str):
+        for n in names:
+            # whole words only: the alias "endo" mustn't touch "endorse"
+            value = re.sub(rf"(?<!\w){re.escape(n)}(?!\w)", "[a product the cooperative has banned]", value, flags=re.I)
+        return value
+    if isinstance(value, list):
+        return [redact(v, names) for v in value]
+    if isinstance(value, dict):
+        return {k: redact(v, names) for k, v in value.items()}
+    return value
 
 
 class NotAllowed(Exception):
@@ -62,9 +94,10 @@ TOOLS = {
             "Gives the matching sections with the document name.",
             {"q": {"type": "string", "description": "What to look for, in English, e.g. 'pink bollworm pheromone trap action level'"},
              "crop": {"type": "string", "description": "Crop in English, lowercase, if the question is about one"},
-             "include_old": {"type": "boolean", "description": "True only if the farmer asks about old or previous rules"}},
+             "old": {"type": "boolean", "description": "True only if the farmer asks about old or previous rules: then "
+                     "only documents that have been replaced are searched"}},
             ["q"]),
-        "knowledge:/search", ("q", "crop", "include_old")),
+        "knowledge:/search", ("q", "crop", "old")),
     "get_mandi_price": (
         _fn("get_mandi_price", "Latest price of a crop at a mandi, checked against the live price feed. Includes warnings if the data is old or looks wrong.",
             {"mandi": MANDI, "commodity": CROP}, ["mandi", "commodity"]),
@@ -103,6 +136,16 @@ TOOLS = {
     "get_insurance_claims": (
         _fn("get_insurance_claims", "The farmer's crop insurance claims and their status.", {"farmer_id": FARMER_ID}),
         "/farmers/{fid}/claims", ()),
+    "get_subsidy_applications": (
+        _fn("get_subsidy_applications", "The farmer's subsidy applications (drip etc.): status, amount approved, what's "
+            "missing, and when it was paid.", {"farmer_id": FARMER_ID}),
+        "/farmers/{fid}/applications", ()),
+    "calculate_drip_subsidy": (
+        _fn("calculate_drip_subsidy", "The most drip subsidy this farmer can get by the current circular, worked out from "
+            "their own category and land. Use it whenever the farmer asks how much THEY would get.",
+            {"acres": {"type": "number", "description": "Only if the farmer names an area smaller than their land"},
+             "farmer_id": FARMER_ID}),
+        "/farmers/{fid}/drip-subsidy", ("acres",)),
 }
 
 
@@ -128,7 +171,7 @@ async def run(name: str, args: dict, user: dict, token: str, farmer_in_question:
         try:
             r = await knowledge_client.get(path.removeprefix("knowledge:"), params=params)
             r.raise_for_status()
-            return r.json()
+            return redact(r.json(), await not_approved_names())
         except httpx.HTTPError:
             # search being down shouldn't sink an answer that the other tools can give
             return {"error": "document search is not available right now", "facts": []}
@@ -145,6 +188,9 @@ async def run(name: str, args: dict, user: dict, token: str, farmer_in_question:
             raise NotAllowed(r.json().get("detail", "not found"))
         # public data (prices, stock): tell the model, so it can try another name
         return {"error": r.json().get("detail", "not found"), "facts": []}
+    if r.status_code == 503:
+        # e.g. the drip circular couldn't be read: the agent hands over to a person
+        return {"error": r.json().get("detail", "not available right now"), "facts": []}
     r.raise_for_status()
     return r.json()
 

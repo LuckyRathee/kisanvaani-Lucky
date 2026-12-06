@@ -2,143 +2,625 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2f6a2e">
 <title>KisanVaani</title>
 <style>
-  :root { --green:#2f6b2f; --bg:#f6f4ee; --card:#fff; --text:#222; --muted:#666; --red:#b3261e; }
+  /* Colours from the field: grass, soil, wheat. No web fonts or libraries, so the
+     page works offline and loads fast on a weak connection. */
+  :root {
+    --bg: #f6f3ec;        --surface: #ffffff;   --ink: #1d261c;     --muted: #6a6f61;
+    --line: #e7e1d4;      --grass: #2f6a2e;     --grass-2: #3f8a3b; --grass-soft: #e7f0e2;
+    --soil: #7a5134;      --soil-soft: #f2e9df; --wheat: #c98f1d;   --wheat-soft: #fbf0d9;
+    --red: #c0392b;       --red-soft: #fbe5e2;  --shadow: 0 1px 2px #1d261c0f, 0 8px 24px #1d261c0d;
+    --radius: 18px;       --on-grass: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121711;      --surface: #1b2219;   --ink: #e9ede3;     --muted: #a1a897;
+      --line: #2b3428;    --grass: #78b866;     --grass-2: #8fcb7c; --grass-soft: #22301f;
+      --soil: #cfa27f;    --soil-soft: #2b231c; --wheat: #e6b54f;   --wheat-soft: #2e2716;
+      --red: #ef6b5b;     --red-soft: #3a1f1b;  --shadow: none;      --on-grass: #0f1a0e;
+    }
+  }
   * { box-sizing: border-box; }
-  body { margin:0; font-family: system-ui, "Noto Sans", sans-serif; background:var(--bg); color:var(--text); }
-  header { background:var(--green); color:#fff; padding:12px 16px; font-size:20px; font-weight:600; display:flex; justify-content:space-between; align-items:center; }
-  header small { font-weight:400; font-size:13px; opacity:.9; }
-  main { max-width:560px; margin:0 auto; padding:16px; }
-  .card { background:var(--card); border-radius:12px; padding:16px; margin-bottom:14px; box-shadow:0 1px 3px #0002; }
-  label { display:block; font-size:14px; color:var(--muted); margin:8px 0 4px; }
-  input, button, textarea { font-size:17px; padding:10px; width:100%; border-radius:8px; border:1px solid #ccc; font-family:inherit; }
-  button { background:var(--green); color:#fff; border:none; margin-top:10px; cursor:pointer; }
-  button:disabled { opacity:.5; }
-  #mic { width:120px; height:120px; border-radius:50%; font-size:44px; display:block; margin:6px auto 4px; }
-  #mic.on { background:var(--red); animation:pulse 1s infinite; }
-  @keyframes pulse { 50% { transform:scale(1.06); } }
-  .center { text-align:center; }
-  .muted { color:var(--muted); font-size:13px; }
-  .answer { font-size:19px; line-height:1.5; }
-  .sources { margin-top:10px; padding-top:8px; border-top:1px solid #eee; font-size:14px; }
-  .tag { display:inline-block; background:#eef4ee; color:var(--green); border-radius:6px; padding:2px 8px; margin:2px 4px 2px 0; font-size:13px; }
-  .ticket { background:#fff4e0; border-radius:8px; padding:8px; margin-top:8px; }
-  details { margin-top:8px; font-size:13px; }
-  pre { white-space:pre-wrap; font-size:12px; background:#f2f2f2; padding:8px; border-radius:8px; }
-  .hidden { display:none; }
-  .row { display:flex; gap:8px; } .row button { width:auto; margin-top:0; padding:10px 16px; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", "Noto Sans", "Noto Sans Devanagari",
+          "Noto Sans Telugu", "Noto Sans Tamil", sans-serif;
+    min-height: 100vh; min-height: 100dvh;
+  }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  .hidden { display: none !important; }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 0 16px; }
+  svg { display: block; }
+
+  /* header */
+  header { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 88%, transparent);
+           backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  header .wrap { display: flex; align-items: center; gap: 10px; height: 60px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; letter-spacing: -.01em; }
+  .brand .mark { width: 34px; height: 34px; border-radius: 10px; background: var(--grass); color: var(--on-grass);
+                 display: grid; place-items: center; }
+  .brand small { display: block; font-weight: 500; font-size: 12px; color: var(--muted); letter-spacing: 0; margin-top: -2px; }
+  .spacer { flex: 1; }
+  .who { font-size: 13px; color: var(--muted); text-align: right; line-height: 1.25; }
+  .who b { color: var(--ink); font-weight: 600; display: block; }
+  .icon-btn { width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface);
+              display: grid; place-items: center; color: var(--muted); }
+  .icon-btn:hover { color: var(--ink); }
+
+  /* login */
+  .login { padding: 40px 0 24px; }
+  .login h1 { font-size: 30px; line-height: 1.15; margin: 18px 0 6px; letter-spacing: -.02em; }
+  .login .tag { color: var(--muted); margin: 0 0 24px; }
+  .field-art { height: 120px; border-radius: var(--radius); overflow: hidden; background: var(--grass-soft); }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+          box-shadow: var(--shadow); padding: 20px; }
+  label { display: block; font-size: 14px; font-weight: 600; margin: 0 0 6px; }
+  .input { width: 100%; height: 52px; padding: 0 16px; border-radius: 14px; border: 1px solid var(--line);
+           background: var(--bg); font-size: 17px; outline: none; transition: border-color .15s, box-shadow .15s; }
+  .input:focus { border-color: var(--grass); box-shadow: 0 0 0 3px var(--grass-soft); }
+  .stack > * + * { margin-top: 16px; }
+  .btn { height: 52px; width: 100%; border: 0; border-radius: 14px; background: var(--grass); color: var(--on-grass);
+         font-weight: 600; font-size: 17px; transition: background .15s, transform .05s; }
+  .btn:hover { background: var(--grass-2); }
+  .btn:active { transform: scale(.99); }
+  .btn:disabled { opacity: .55; cursor: default; }
+  .note { font-size: 13px; color: var(--muted); }
+  .error { color: var(--red); font-size: 14px; min-height: 20px; margin: 10px 0 0; }
+
+  /* ask */
+  .hello { padding: 26px 0 4px; }
+  .hello h2 { margin: 0; font-size: 26px; letter-spacing: -.02em; }
+  .hello p { margin: 2px 0 0; color: var(--muted); }
+
+  .mic-zone { display: flex; flex-direction: column; align-items: center; padding: 22px 0 18px; }
+  .mic { position: relative; width: 136px; height: 136px; border-radius: 50%; border: 0; color: var(--on-grass);
+         background: radial-gradient(circle at 35% 30%, var(--grass-2), var(--grass) 70%);
+         box-shadow: 0 10px 30px color-mix(in srgb, var(--grass) 35%, transparent);
+         display: grid; place-items: center; transition: transform .15s, background .2s; }
+  .mic:hover { transform: scale(1.03); }
+  .mic:focus-visible { outline: 4px solid var(--grass-soft); outline-offset: 4px; }
+  .mic::before { content: ""; position: absolute; inset: -12px; border-radius: 50%;
+                 border: 2px solid color-mix(in srgb, var(--grass) 25%, transparent); }
+  .mic.recording { color: #fff; background: radial-gradient(circle at 35% 30%, #e25b4c, var(--red) 70%);
+                   box-shadow: 0 10px 30px color-mix(in srgb, var(--red) 35%, transparent); }
+  .mic.recording::before { border-color: color-mix(in srgb, var(--red) 45%, transparent); animation: ring 1.4s ease-out infinite; }
+  .mic.thinking { background: var(--surface); color: var(--grass); border: 1px solid var(--line); box-shadow: var(--shadow); cursor: default; }
+  .mic.thinking::before { inset: -6px; border: 3px solid transparent; border-top-color: var(--grass); animation: spin 1s linear infinite; }
+  @keyframes ring { from { transform: scale(.92); opacity: 1; } to { transform: scale(1.25); opacity: 0; } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .mic-hint { margin-top: 18px; font-weight: 600; font-size: 17px; text-align: center; }
+  .mic-sub { color: var(--muted); font-size: 14px; text-align: center; min-height: 21px; font-variant-numeric: tabular-nums; }
+
+  .typebar { display: flex; gap: 8px; align-items: center; background: var(--surface); border: 1px solid var(--line);
+             border-radius: 999px; padding: 6px 6px 6px 18px; box-shadow: var(--shadow); }
+  .typebar input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 17px; height: 44px; }
+  .send { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--grass); color: var(--on-grass); display: grid; place-items: center; flex: none; }
+  .send:disabled { opacity: .45; cursor: default; }
+
+  .section-title { font-size: 13px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin: 26px 0 10px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 9px 14px;
+          font-size: 15px; text-align: left; line-height: 1.3; }
+  .chip:hover { border-color: var(--grass); background: var(--grass-soft); }
+
+  /* answer */
+  .answer-card { margin-top: 22px; padding: 0; overflow: hidden; }
+  .answer-card .top { padding: 18px 20px 0; }
+  .asked { font-size: 14px; color: var(--muted); display: flex; gap: 8px; }
+  .asked svg { flex: none; margin-top: 3px; }
+  .answer { font-size: 20px; line-height: 1.55; margin: 12px 0 0; white-space: pre-wrap; }
+  .answer.status { color: var(--muted); font-size: 17px; }
+  .skeleton { height: 14px; border-radius: 7px; margin-top: 12px;
+              background: linear-gradient(90deg, var(--line), var(--bg), var(--line)); background-size: 200% 100%; animation: shimmer 1.2s infinite; }
+  @keyframes shimmer { to { background-position: -200% 0; } }
+  .listen { margin-top: 16px; display: inline-flex; align-items: center; gap: 10px; height: 44px; padding: 0 18px 0 8px;
+            border-radius: 999px; border: 1px solid var(--line); background: var(--grass-soft); color: var(--grass); font-weight: 600; }
+  .listen .disc { width: 30px; height: 30px; border-radius: 50%; background: var(--grass); color: var(--on-grass); display: grid; place-items: center; }
+  .bars { display: flex; gap: 3px; align-items: center; height: 16px; }
+  .bars i { width: 3px; height: 6px; border-radius: 2px; background: currentColor; opacity: .7; }
+  .listen.playing .bars i { animation: bar .8s ease-in-out infinite; }
+  .listen.playing .bars i:nth-child(2) { animation-delay: .15s; } .listen.playing .bars i:nth-child(3) { animation-delay: .3s; }
+  .listen.playing .bars i:nth-child(4) { animation-delay: .45s; }
+  @keyframes bar { 50% { height: 16px; } }
+  .ticket { margin: 16px 0 0; display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 14px;
+            background: var(--wheat-soft); color: var(--ink); font-size: 15px; }
+  .ticket svg { color: var(--wheat); flex: none; margin-top: 2px; }
+  .ticket b { font-variant-numeric: tabular-nums; }
+  .sources { margin-top: 18px; padding: 14px 20px; background: var(--soil-soft); border-top: 1px solid var(--line); }
+  .sources .label { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: var(--soil); margin-bottom: 8px; }
+  .src { display: inline-block; font-size: 13px; padding: 4px 10px; margin: 0 6px 6px 0; border-radius: 8px;
+         background: var(--surface); border: 1px solid var(--line); color: var(--ink); }
+  .asof { font-size: 12px; color: var(--soil); margin-top: 2px; font-variant-numeric: tabular-nums; }
+  details.more { border-top: 1px solid var(--line); }
+  details.more summary { list-style: none; cursor: pointer; padding: 12px 20px; font-size: 14px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+  details.more summary::-webkit-details-marker { display: none; }
+  details.more summary .chev { transition: transform .15s; }
+  details.more[open] summary .chev { transform: rotate(90deg); }
+  .meta { padding: 0 20px 16px; font-size: 13px; color: var(--muted); }
+  .meta .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .meta .pill { padding: 3px 9px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); }
+  table.facts { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.facts td { padding: 6px 0; border-top: 1px solid var(--line); vertical-align: top; }
+  table.facts td:first-child { color: var(--muted); padding-right: 10px; width: 42%; word-break: break-word; }
+  table.facts td:last-child { color: var(--ink); word-break: break-word; }
+
+  /* history */
+  .history { list-style: none; margin: 0; padding: 0; }
+  .history li + li { margin-top: 8px; }
+  .history button { width: 100%; text-align: left; border: 1px solid var(--line); background: var(--surface);
+                    border-radius: 14px; padding: 12px 14px; display: block; }
+  .history button:hover { border-color: var(--grass); }
+  .history .q { font-weight: 600; font-size: 15px; }
+  .history .a { color: var(--muted); font-size: 14px; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+
+  footer { padding: 32px 0 40px; text-align: center; font-size: 12px; color: var(--muted); }
 </style>
 </head>
 <body>
-<header>KisanVaani <small id="who"></small></header>
-<main>
-  <div class="card" id="login">
-    <label for="uid">Farmer or staff ID</label>
-    <input id="uid" placeholder="e.g. F0001" autocomplete="username">
-    <label for="pin">PIN</label>
-    <input id="pin" type="password" inputmode="numeric" autocomplete="current-password">
-    <button onclick="login()">Log in</button>
-    <p class="muted">Demo only. All data is made up.</p>
-  </div>
 
-  <div class="card hidden" id="ask">
-    <div class="center">
-      <button id="mic" onclick="toggleMic()" title="Tap to speak, tap again to send">🎤</button>
-      <div class="muted" id="micHint">Tap and ask in Hindi, Marathi, Telugu, Tamil or English. Tap again to send.</div>
+<header>
+  <div class="wrap">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">
+        <!-- a sprout with a sound wave: farming + voice -->
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 21v-8"/><path d="M12 13c0-4 3-6 7-6 0 4-3 6-7 6z"/><path d="M12 15c0-3-2.5-5-6-5 0 3 2.5 5 6 5z"/>
+        </svg>
+      </span>
+      <span>KisanVaani<small>किसान वाणी</small></span>
     </div>
-    <label for="q">Or type your question</label>
-    <div class="row">
-      <input id="q" placeholder="इंदौर मंडी में आज सोयाबीन का भाव क्या है?" onkeydown="if(event.key==='Enter') askText()">
-      <button onclick="askText()">Ask</button>
-    </div>
+    <div class="spacer"></div>
+    <div class="who hidden" id="who"><b id="whoId"></b><span id="whoPlace"></span></div>
+    <button class="icon-btn hidden" id="logout" title="Log out" aria-label="Log out">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>
+    </button>
   </div>
+</header>
 
-  <div class="card hidden" id="out">
-    <div class="muted" id="heard"></div>
-    <div class="answer" id="answer"></div>
-    <div class="ticket hidden" id="ticket"></div>
-    <audio id="player" controls class="hidden" style="width:100%;margin-top:10px"></audio>
-    <div class="sources" id="sources"></div>
-    <details><summary>Facts used</summary><pre id="facts"></pre></details>
-  </div>
+<main class="wrap">
+
+  <!-- login -->
+  <section class="login" id="loginView">
+    <div class="field-art" aria-hidden="true">
+      <svg viewBox="0 0 560 120" preserveAspectRatio="xMidYMid slice" width="100%" height="120">
+        <rect width="560" height="120" fill="var(--grass-soft)"/>
+        <circle cx="470" cy="34" r="16" fill="var(--wheat)" opacity=".85"/>
+        <path d="M0 78 Q140 58 280 74 T560 70 V120 H0z" fill="var(--grass)" opacity=".28"/>
+        <path d="M0 92 Q160 76 300 90 T560 86 V120 H0z" fill="var(--grass)" opacity=".5"/>
+        <path d="M0 104 Q180 94 320 104 T560 100 V120 H0z" fill="var(--soil)" opacity=".55"/>
+        <g stroke="var(--grass)" stroke-width="2.4" stroke-linecap="round" fill="none" opacity=".75">
+          <path d="M60 98v-16M60 86c4-6 9-8 14-8-1 6-6 9-14 8zM60 90c-4-5-8-7-13-6 1 5 6 7 13 6"/>
+          <path d="M150 96v-14M150 84c4-5 8-7 12-7-1 5-5 8-12 7z"/>
+          <path d="M380 99v-18M380 85c5-6 10-8 15-8-1 6-6 9-15 8zM380 89c-4-5-9-7-14-6 1 5 6 8 14 6"/>
+        </g>
+      </svg>
+    </div>
+    <h1>Farm answers in your language</h1>
+    <p class="tag">अपनी भाषा में पूछिए: मंडी भाव, ऑर्डर, लोन, मौसम और छिड़काव। Hindi, Marathi, Telugu, Tamil, English.</p>
+    <form class="card stack" id="loginForm" autocomplete="on">
+      <div>
+        <label for="uid">Farmer or staff ID</label>
+        <input class="input" id="uid" placeholder="F0001" autocomplete="username" autocapitalize="characters" required>
+      </div>
+      <div>
+        <label for="pin">PIN</label>
+        <input class="input" id="pin" type="password" inputmode="numeric" autocomplete="current-password" required>
+      </div>
+      <button class="btn" id="loginBtn" type="submit">Log in</button>
+      <p class="error" id="loginError" role="alert"></p>
+    </form>
+    <p class="note" style="margin-top:14px">Demo app. All farmers and records are made up. The demo PIN is in <code>.env</code>.</p>
+  </section>
+
+  <!-- ask -->
+  <section class="hidden" id="askView">
+    <div class="hello">
+      <h2 id="greet"></h2>
+      <p id="greetSub"></p>
+    </div>
+
+    <div class="mic-zone">
+      <button class="mic" id="mic" aria-describedby="micHint">
+        <svg id="micIcon" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v4"/>
+        </svg>
+      </button>
+      <div class="mic-hint" id="micHint"></div>
+      <div class="mic-sub" id="micSub"></div>
+    </div>
+
+    <form class="typebar" id="typeForm">
+      <input id="q" autocomplete="off" enterkeyhint="send" aria-label="Question">
+      <button class="send" id="sendBtn" type="submit" aria-label="Ask">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>
+      </button>
+    </form>
+
+    <!-- answer -->
+    <article class="card answer-card hidden" id="answerCard" aria-live="polite">
+      <div class="top">
+        <div class="asked" id="askedRow">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span><span id="askedLabel"></span> <span id="askedText"></span></span>
+        </div>
+        <p class="answer" id="answer"></p>
+        <div id="loading" class="hidden"><div class="skeleton" style="width:92%"></div><div class="skeleton" style="width:78%"></div><div class="skeleton" style="width:55%"></div></div>
+        <div class="ticket hidden" id="ticket">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>
+          <span id="ticketText"></span>
+        </div>
+        <button class="listen hidden" id="listen" type="button">
+          <span class="disc" id="listenIcon"></span>
+          <span id="listenLabel"></span>
+          <span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        </button>
+        <audio id="player" preload="auto"></audio>
+      </div>
+      <div class="sources hidden" id="sources">
+        <div class="label">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          <span id="sourcesLabel"></span>
+        </div>
+        <div id="sourceList"></div>
+      </div>
+      <details class="more hidden" id="more">
+        <summary>
+          <svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+          How this was answered
+        </summary>
+        <div class="meta">
+          <div class="pills" id="metaPills"></div>
+          <table class="facts"><tbody id="factRows"></tbody></table>
+        </div>
+      </details>
+    </article>
+
+    <div id="examplesBlock">
+      <div class="section-title" id="examplesTitle"></div>
+      <div class="chips" id="examples"></div>
+    </div>
+
+    <div id="historyBlock" class="hidden">
+      <div class="section-title" id="historyTitle"></div>
+      <ul class="history" id="history"></ul>
+    </div>
+  </section>
+
+  <footer>KisanVaani · demo for KrishiSathi Cooperative (synthetic data)</footer>
 </main>
+
 <script>
-let token = null, rec = null, chunks = [], stopTimer = null;
+// ---------------------------------------------------------------------------
+// Words on the screen, in the farmer's language. The answers themselves come
+// from the server already in the right language.
+// ---------------------------------------------------------------------------
+const UI = {
+  en: { hello: "Hello", tap: "Tap and ask your question", tapSub: "Tap again when you're done",
+        listening: "Listening… tap to send", thinking: "Finding the answer…", type: "Or type your question",
+        asked: "You asked:", heard: "We heard:", listen: "Listen", pause: "Pause", sources: "Where this comes from",
+        expert: "Sent to an expert. Ticket", examples: "Try asking", earlier: "Earlier questions",
+        noMic: "The microphone isn't available. You can type your question instead.",
+        failed: "Something went wrong. Please try again.", heardNothing: "We couldn't hear that. Please try again." },
+  hi: { hello: "नमस्ते", tap: "दबाइए और अपना सवाल पूछिए", tapSub: "पूरा होने पर फिर से दबाइए",
+        listening: "सुन रहे हैं… भेजने के लिए दबाइए", thinking: "जवाब ढूँढ रहे हैं…", type: "या अपना सवाल लिखिए",
+        asked: "आपने पूछा:", heard: "हमने सुना:", listen: "सुनिए", pause: "रोकिए", sources: "यह जानकारी कहाँ से है",
+        expert: "विशेषज्ञ को भेजा गया। टिकट", examples: "ऐसे पूछिए", earlier: "पिछले सवाल",
+        noMic: "माइक नहीं मिला। आप सवाल लिख सकते हैं।",
+        failed: "कुछ गड़बड़ हो गई। फिर से कोशिश कीजिए।", heardNothing: "आवाज़ साफ़ नहीं आई। फिर से कोशिश कीजिए।" },
+  mr: { hello: "नमस्कार", tap: "दाबा आणि तुमचा प्रश्न विचारा", tapSub: "बोलून झाल्यावर पुन्हा दाबा",
+        listening: "ऐकत आहे… पाठवण्यासाठी दाबा", thinking: "उत्तर शोधत आहे…", type: "किंवा तुमचा प्रश्न लिहा",
+        asked: "तुम्ही विचारले:", heard: "आम्ही ऐकले:", listen: "ऐका", pause: "थांबवा", sources: "ही माहिती कुठून आली",
+        expert: "तज्ज्ञाकडे पाठवले. तिकीट", examples: "असे विचारा", earlier: "आधीचे प्रश्न",
+        noMic: "माइक उपलब्ध नाही. तुम्ही प्रश्न लिहू शकता.",
+        failed: "काहीतरी चुकले. पुन्हा प्रयत्न करा.", heardNothing: "आवाज नीट आला नाही. पुन्हा प्रयत्न करा." },
+  te: { hello: "నమస్కారం", tap: "నొక్కి మీ ప్రశ్న అడగండి", tapSub: "పూర్తయ్యాక మళ్ళీ నొక్కండి",
+        listening: "వింటున్నాను… పంపడానికి నొక్కండి", thinking: "సమాధానం వెతుకుతున్నాను…", type: "లేదా మీ ప్రశ్న టైప్ చేయండి",
+        asked: "మీరు అడిగింది:", heard: "మేము విన్నది:", listen: "వినండి", pause: "ఆపండి", sources: "ఈ సమాచారం ఎక్కడి నుంచి",
+        expert: "నిపుణుడికి పంపబడింది. టికెట్", examples: "ఇలా అడగండి", earlier: "ముందటి ప్రశ్నలు",
+        noMic: "మైక్ అందుబాటులో లేదు. మీరు ప్రశ్న టైప్ చేయవచ్చు.",
+        failed: "ఏదో పొరపాటు జరిగింది. మళ్ళీ ప్రయత్నించండి.", heardNothing: "వినిపించలేదు. మళ్ళీ ప్రయత్నించండి." },
+  ta: { hello: "வணக்கம்", tap: "அழுத்தி உங்கள் கேள்வியைக் கேளுங்கள்", tapSub: "முடிந்ததும் மீண்டும் அழுத்துங்கள்",
+        listening: "கேட்கிறேன்… அனுப்ப அழுத்துங்கள்", thinking: "பதிலைத் தேடுகிறேன்…", type: "அல்லது உங்கள் கேள்வியை எழுதுங்கள்",
+        asked: "நீங்கள் கேட்டது:", heard: "நாங்கள் கேட்டது:", listen: "கேளுங்கள்", pause: "நிறுத்து", sources: "இந்தத் தகவல் எங்கிருந்து",
+        expert: "நிபுணரிடம் அனுப்பப்பட்டது. டிக்கெட்", examples: "இப்படிக் கேளுங்கள்", earlier: "முந்தைய கேள்விகள்",
+        noMic: "மைக் கிடைக்கவில்லை. நீங்கள் கேள்வியை எழுதலாம்.",
+        failed: "ஏதோ தவறு நடந்தது. மீண்டும் முயலுங்கள்.", heardNothing: "சரியாகக் கேட்கவில்லை. மீண்டும் முயலுங்கள்." },
+};
+// Example questions from the eval set, in each language.
+const EXAMPLES = {
+  en: ["If I pay my KCC before the due date, what interest do I pay?", "Can you book 40 quintals in Lasalgaon cold store for me?", "What is the turmeric price at Erode today?"],
+  hi: ["इंदौर मंडी में आज सोयाबीन का भाव क्या है?", "मेरा DAP का ऑर्डर कब आएगा?", "कल सोयाबीन पर दवा का छिड़काव कर सकता हूँ क्या?"],
+  mr: ["लासलगाव बाजारात आज कांद्याला काय भाव आहे?", "निफाडच्या शीतगृहात कांदा ठेवायला जागा आहे का?", "कांदा आता विकू की शीतगृहात ठेवू?"],
+  te: ["వరంగల్ మార్కెట్‌లో ఈరోజు పత్తి ధర ఎంత?", "నా రుణం వాయిదా ఎప్పుడు కట్టాలి?", "నా ఫెరోమోన్ ట్రాప్ ఆర్డర్ వచ్చిందా?"],
+  ta: ["தஞ்சாவூர் சந்தையில் இன்று நெல் விலை என்ன?", "என் பயிர் காப்பீட்டு பணம் வந்ததா?"],
+};
+const ROLE_NAMES = { farmer: "", field_officer: "field officer", expert: "expert", admin: "admin" };
 const MAX_SECONDS = 25;
 
-async function login() {
-  const r = await fetch('/auth/login', {method:'POST', headers:{'content-type':'application/json'},
-    body: JSON.stringify({user_id: uid.value, pin: pin.value})});
-  const j = await r.json();
-  if (!r.ok) { alert(j.detail || 'Login failed'); return; }
-  token = j.token;
-  who.textContent = `${j.user.sub} · ${j.user.role}`;
-  document.getElementById('login').classList.add('hidden');
-  document.getElementById('ask').classList.remove('hidden');
-}
+const $ = id => document.getElementById(id);
+let session = null, lang = "en", t = UI.en;
+let rec = null, chunks = [], stopTimer = null, tick = null, busy = false;
+const past = [];
 
-function busy(text) {
-  document.getElementById('out').classList.remove('hidden');
-  heard.textContent = ''; answer.textContent = text; sources.textContent = ''; facts.textContent = '';
-  ticket.classList.add('hidden'); player.classList.add('hidden');
-}
+// a page refresh keeps you logged in for this tab only
+function save() { try { session ? sessionStorage.setItem("kv", JSON.stringify(session)) : sessionStorage.removeItem("kv"); } catch (e) {} }
+function load() { try { return JSON.parse(sessionStorage.getItem("kv") || "null"); } catch (e) { return null; } }
 
-function show(a) {
-  heard.textContent = a.transcript ? `You said: “${a.transcript}”` : '';
-  answer.textContent = a.text;
-  if (a.ticket) { ticket.textContent = `Sent to an expert. Ticket ${a.ticket}`; ticket.classList.remove('hidden'); }
-  sources.innerHTML = '';
-  if (a.source_line) sources.append(a.source_line);
-  (a.sources || []).forEach(s => { const t = document.createElement('span'); t.className = 'tag'; t.textContent = s; sources.append(document.createElement('br'), t); });
-  const cost = a.usage ? ` · LLM ₹${a.usage.llm_cost_rs}` : '';
-  sources.append(document.createElement('br'), Object.assign(document.createElement('span'), {className:'muted', textContent:`${a.decision} · ${a.seconds}s${cost}`}));
-  facts.textContent = JSON.stringify(a.facts, null, 2);
-  if (a.audio_b64) {
-    player.src = `data:audio/${a.audio_format || 'mp3'};base64,${a.audio_b64}`;
-    player.classList.remove('hidden');
-    player.play().catch(() => {});
+// ---------------------------------------------------------------------------
+// login
+// ---------------------------------------------------------------------------
+$("loginForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  $("loginError").textContent = "";
+  $("loginBtn").disabled = true;
+  try {
+    const r = await fetch("/auth/login", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ user_id: $("uid").value.trim(), pin: $("pin").value }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { $("loginError").textContent = j.detail || "Login failed"; return; }
+    session = { token: j.token, user: j.user };
+    save();
+    enter();
+  } catch (err) {
+    $("loginError").textContent = "Can't reach the server. Is it running?";
+  } finally {
+    $("loginBtn").disabled = false;
   }
+});
+
+$("logout").addEventListener("click", () => {
+  session = null; save(); past.length = 0;
+  $("player").pause();
+  location.reload();
+});
+
+function enter() {
+  const u = session.user;
+  lang = (u.lang || "en").split("-")[0];
+  if (!UI[lang]) lang = "en";
+  t = UI[lang];
+  document.documentElement.lang = lang;
+
+  $("loginView").classList.add("hidden");
+  $("askView").classList.remove("hidden");
+  $("who").classList.remove("hidden");
+  $("logout").classList.remove("hidden");
+  $("whoId").textContent = u.sub;
+  $("whoPlace").textContent = [ROLE_NAMES[u.role], u.district].filter(Boolean).join(" · ");
+
+  $("greet").textContent = `${t.hello}, ${u.sub}`;
+  $("greetSub").textContent = u.district || "";
+  $("q").placeholder = t.type;
+  $("examplesTitle").textContent = t.examples;
+  $("historyTitle").textContent = t.earlier;
+  $("listenLabel").textContent = t.listen;
+  $("sourcesLabel").textContent = t.sources;
+  setMic("idle");
+
+  const ex = $("examples");
+  ex.replaceChildren();
+  (EXAMPLES[lang] || EXAMPLES.en).forEach(text => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "chip"; b.textContent = text;
+    b.addEventListener("click", () => { $("q").value = text; ask(text); });
+    ex.append(b);
+  });
 }
 
-async function askText() {
-  const text = q.value.trim();
-  if (!text) return;
-  busy('…');
-  const r = await fetch('/ask', {method:'POST', headers:{'content-type':'application/json', authorization:'Bearer ' + token},
-    body: JSON.stringify({text, speak:true})});
-  const j = await r.json();
-  if (!r.ok) { answer.textContent = j.detail || 'Something went wrong'; return; }
-  show(j);
+// ---------------------------------------------------------------------------
+// mic: idle -> recording -> thinking -> idle
+// ---------------------------------------------------------------------------
+const ICONS = {
+  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v4"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none"/>',
+  leaf: '<path d="M12 21v-8"/><path d="M12 13c0-4 3-6 7-6 0 4-3 6-7 6z"/><path d="M12 15c0-3-2.5-5-6-5 0 3 2.5 5 6 5z"/>',
+  play: '<path d="M8 5v14l11-7z" fill="currentColor" stroke="none"/>',
+  pause: '<rect x="7" y="5" width="3.5" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="13.5" y="5" width="3.5" height="14" rx="1" fill="currentColor" stroke="none"/>',
+};
+function svg(name, size) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 }
 
-async function toggleMic() {
-  if (rec && rec.state === 'recording') { rec.stop(); return; }
+function setMic(state) {
+  const mic = $("mic");
+  mic.classList.remove("recording", "thinking");
+  clearInterval(tick);
+  if (state === "recording") {
+    mic.classList.add("recording");
+    mic.innerHTML = svg("stop", 40);
+    mic.setAttribute("aria-label", t.listening);
+    $("micHint").textContent = t.listening;
+    const start = Date.now();
+    const show = () => {
+      const s = Math.floor((Date.now() - start) / 1000);
+      $("micSub").textContent = `0:${String(s).padStart(2, "0")} / 0:${MAX_SECONDS}`;
+    };
+    show(); tick = setInterval(show, 250);
+  } else if (state === "thinking") {
+    mic.classList.add("thinking");
+    mic.innerHTML = svg("leaf", 44);
+    mic.setAttribute("aria-label", t.thinking);
+    $("micHint").textContent = t.thinking;
+    $("micSub").textContent = "";
+  } else {
+    mic.innerHTML = svg("mic", 48);
+    mic.setAttribute("aria-label", t.tap);
+    $("micHint").textContent = t.tap;
+    $("micSub").textContent = t.tapSub;
+  }
+  mic.disabled = state === "thinking";
+  $("sendBtn").disabled = state !== "idle";
+}
+
+$("mic").addEventListener("click", async () => {
+  if (busy) return;
+  if (rec && rec.state === "recording") { rec.stop(); return; }
   let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({audio:true}); }
-  catch (e) { alert('Microphone not available. You can type instead.'); return; }
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) { showStatus(t.noMic); return; }
+  $("player").pause();
   chunks = [];
   rec = new MediaRecorder(stream);
   rec.ondataavailable = e => chunks.push(e.data);
   rec.onstop = async () => {
     clearTimeout(stopTimer);
-    stream.getTracks().forEach(t => t.stop());
-    mic.classList.remove('on'); micHint.textContent = 'Tap and ask. Tap again to send.';
-    const type = (rec.mimeType || 'audio/webm').split(';')[0];
-    const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
+    stream.getTracks().forEach(tr => tr.stop());
+    const type = (rec.mimeType || "audio/webm").split(";")[0];
+    const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
     const form = new FormData();
-    form.append('file', new Blob(chunks, {type}), 'question.' + ext);
-    busy('Listening to your question…');
-    const r = await fetch('/voice', {method:'POST', headers:{authorization:'Bearer ' + token}, body: form});
-    const j = await r.json();
-    if (!r.ok) { answer.textContent = j.detail || 'Something went wrong'; return; }
-    show(j);
+    form.append("file", new Blob(chunks, { type }), "question." + ext);
+    await send("/voice", { body: form }, "");
   };
   rec.start();
-  mic.classList.add('on'); micHint.textContent = 'Listening… tap again to send';
-  stopTimer = setTimeout(() => rec.state === 'recording' && rec.stop(), MAX_SECONDS * 1000);
+  setMic("recording");
+  stopTimer = setTimeout(() => rec.state === "recording" && rec.stop(), MAX_SECONDS * 1000);
+});
+
+// ---------------------------------------------------------------------------
+// asking
+// ---------------------------------------------------------------------------
+$("typeForm").addEventListener("submit", e => { e.preventDefault(); ask($("q").value.trim()); });
+
+function ask(text) {
+  if (!text || busy) return;
+  send("/ask", { headers: { "content-type": "application/json" }, body: JSON.stringify({ text, speak: true }) }, text);
 }
+
+async function send(path, opts, typed) {
+  busy = true;
+  setMic("thinking");
+  showLoading(typed);
+  try {
+    const r = await fetch(path, { method: "POST", ...opts,
+      headers: { ...(opts.headers || {}), authorization: "Bearer " + session.token } });
+    if (r.status === 401) { session = null; save(); location.reload(); return; }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { showStatus(r.status === 422 || r.status === 400 ? t.heardNothing : (j.detail || t.failed)); return; }
+    showAnswer(j);
+    remember(j);
+    $("q").value = "";
+  } catch (err) {
+    showStatus(t.failed);
+  } finally {
+    busy = false;
+    setMic("idle");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// the answer card
+// ---------------------------------------------------------------------------
+function resetCard() {
+  $("answerCard").classList.remove("hidden");
+  ["ticket", "listen", "sources", "more", "loading"].forEach(id => $(id).classList.add("hidden"));
+  $("answer").classList.remove("status");
+  $("answer").textContent = "";
+}
+
+function showLoading(typed) {
+  resetCard();
+  $("askedRow").classList.toggle("hidden", !typed);
+  $("askedLabel").textContent = t.asked;
+  $("askedText").textContent = typed;
+  $("loading").classList.remove("hidden");
+  $("answerCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function showStatus(text) {
+  resetCard();
+  $("askedRow").classList.add("hidden");
+  $("answer").classList.add("status");
+  $("answer").textContent = text;
+}
+
+function showAnswer(a) {
+  resetCard();
+  const question = a.transcript || a.question || "";
+  $("askedRow").classList.toggle("hidden", !question);
+  $("askedLabel").textContent = a.transcript ? t.heard : t.asked;
+  $("askedText").textContent = question;
+  $("answer").textContent = a.text || "";
+
+  if (a.ticket) {
+    $("ticketText").innerHTML = "";
+    $("ticketText").append(t.expert + " ", Object.assign(document.createElement("b"), { textContent: a.ticket }));
+    $("ticket").classList.remove("hidden");
+  }
+
+  // "स्रोत: मंडी भाव तालिका, लाइव भाव फ़ीड, 2026-12-01." -> one chip per source
+  const line = (a.source_line || "").replace(/\.$/, "");
+  const names = line.includes(":") ? line.slice(line.indexOf(":") + 1).split(",").map(s => s.trim()).filter(Boolean) : [];
+  // the last item can be the data's date: show it on its own, not as a source
+  const isDate = n => /^\d{4}-\d{2}-\d{2}$/.test(n);
+  const docs = names.filter(n => !isDate(n)), date = names.find(isDate);
+  if (docs.length) {
+    const chips = docs.map(n => Object.assign(document.createElement("span"), { className: "src", textContent: n }));
+    if (date) chips.push(Object.assign(document.createElement("div"), { className: "asof", textContent: date }));
+    $("sourceList").replaceChildren(...chips);
+    $("sources").classList.remove("hidden");
+  }
+
+  if (a.audio_b64) {
+    const p = $("player");
+    p.src = `data:audio/${a.audio_format || "mp3"};base64,${a.audio_b64}`;
+    $("listen").classList.remove("hidden");
+    p.play().catch(() => {});
+  }
+
+  // for reviewers: what was decided, which agents and tools, cost, and the facts
+  const pills = [a.decision, ...(a.agents || []).map(x => x.agent),
+                 a.seconds != null ? `${a.seconds}s` : null,
+                 a.usage ? `LLM ₹${a.usage.llm_cost_rs}` : null].filter(Boolean);
+  $("metaPills").replaceChildren(...pills.map(p => Object.assign(document.createElement("span"), { className: "pill", textContent: p })));
+  $("factRows").replaceChildren(...(a.facts || []).map(f => {
+    const tr = document.createElement("tr");
+    const k = document.createElement("td"); k.textContent = String(f.name || "").replace(/_/g, " ");
+    const v = document.createElement("td"); v.textContent = String(f.value ?? "");
+    tr.append(k, v); return tr;
+  }));
+  $("more").classList.remove("hidden");
+  $("more").open = false;
+}
+
+// listen button follows the audio element
+const player = $("player");
+function syncListen() {
+  const playing = !player.paused && !player.ended;
+  $("listen").classList.toggle("playing", playing);
+  $("listenIcon").innerHTML = svg(playing ? "pause" : "play", 14);
+  $("listenLabel").textContent = playing ? t.pause : t.listen;
+}
+["play", "pause", "ended", "emptied"].forEach(ev => player.addEventListener(ev, syncListen));
+$("listen").addEventListener("click", () => player.paused ? player.play().catch(() => {}) : player.pause());
+syncListen();
+
+// ---------------------------------------------------------------------------
+// earlier questions in this session
+// ---------------------------------------------------------------------------
+function remember(a) {
+  past.unshift(a);
+  past.splice(6);
+  const list = $("history");
+  list.replaceChildren(...past.slice(1).map(item => {
+    const li = document.createElement("li");
+    const b = document.createElement("button"); b.type = "button";
+    const q = document.createElement("div"); q.className = "q"; q.textContent = item.transcript || item.question || "";
+    const an = document.createElement("div"); an.className = "a"; an.textContent = item.text || "";
+    b.append(q, an);
+    b.addEventListener("click", () => { player.pause(); showAnswer({ ...item, audio_b64: item.audio_b64 }); player.pause(); window.scrollTo({ top: 0, behavior: "smooth" }); });
+    li.append(b); return li;
+  }));
+  $("historyBlock").classList.toggle("hidden", past.length < 2);
+}
+
+// ---------------------------------------------------------------------------
+session = load();
+if (session && session.token) enter();
 </script>
 </body>
 </html>

@@ -16,18 +16,19 @@ log = logging.getLogger("agents")
 
 LANG_NAMES = {"en": "English", "hi": "Hindi", "mr": "Marathi", "te": "Telugu", "ta": "Tamil"}
 TODAY = os.environ.get("APP_NOW", "2026-12-01T21:30:00+05:30")[:10]
+TOMORROW = (tools.TODAY + timedelta(days=1)).isoformat()
 
 STYLE = """Rules for your answer:
 - Use only numbers and dates that appear in the tool results. Never guess or work out new numbers.
 - Write in {language}, in its own script, even if the question was typed in English letters. 2 or 3 short sentences that sound natural when read aloud.
-- No markdown, no bullet points, no lists.
+- No markdown, no bullet points, no lists or numbered steps.
 - Numbers as plain digits with no commas (4850, not 4,850). Dates as YYYY-MM-DD (2026-12-01). Money as ₹4850.
-- Keep IDs (O90001, CL0012), status words (pending, overdue, dispatched, delivered, under_survey) and the words "field officer", "expert" and "member credit" in English, exactly as in the data.
+- Keep product names in English letters exactly as in the tool results (Tebucarb 25 EC). Keep order, claim and application IDs exactly as the tool results give them, status words (pending, overdue, dispatched, delivered, under_survey, approved, documents_pending) and the words "field officer", "expert" and "member credit" in English, exactly as in the data.
 - If a tool result has warnings, tell the farmer in plain words, with the date.
 - Don't read out internal codes or field names (quality_flag, overdue_no_reason, modal_price): say what they mean in plain words.
 - Never name a banned or restricted product, even to warn against it (the documents name some): say "products the cooperative has banned".
 - Don't promise anything about the future. Don't give advice about borrowing or loans; send them to their field officer.
-- Don't mention file names or sources: the app adds those.
+- Don't mention file names or sources: the app adds those. Never mention agents or tools.
 - For rules, policies and how-to, use search_documents and answer from the sections it returns. If a section is marked as old rules, say they were replaced and give the current ones.
 - If the tools don't have the answer, say you don't have that information."""
 
@@ -63,7 +64,7 @@ class Agent:
                f"The person asking is {user['role']} {user['id']} (district {user.get('district')}). "
                "They may ask about a farmer by ID.")
         return (f"You are the {self.name} agent of KisanVaani, a farmers' cooperative assistant. "
-                f"You look after {self.job}. Today is {TODAY}. {who}\n{self.notes}\n\n"
+                f"You look after {self.job}. Today is {TODAY} and tomorrow is {TOMORROW}. {who}\n{self.notes}\n\n"
                 + STYLE.format(language=LANG_NAMES.get(lang, "English")))
 
     async def run(self, question: str, lang: str, user: dict, token: str, usage: llm.Usage,
@@ -150,9 +151,38 @@ AGENTS = {
     "weather": Agent(
         "weather", "the weather forecast and safe days for spraying",
         ["get_weather_forecast", "check_spray_window"],
-        notes=f"'Tomorrow' is {(tools.TODAY + timedelta(days=1)).isoformat()}. If spraying comes up, call check_spray_window and "
+        notes="If spraying comes up, call check_spray_window and "
               "follow its answer exactly: if spray_ok is no, say don't spray, give the reason with the rain chance or wind, "
               "and the next suitable date. Give the day's rain chance (rain_probability_pct) as a percentage."),
+    "crop_health": Agent(
+        "crop_health", "pests and diseases in crops: what the problem is from the farmer's description, and what to do about it",
+        ["search_documents", "get_dose_limits", "ask_weather_agent", "send_to_expert"],
+        notes="Work out the crop and the pest or disease; the question may give local words with their English names. "
+              "In your first step call search_documents (in English, with the pest or symptoms, and the crop) and "
+              "get_dose_limits for that crop and pest, together. Use only guide sections about the same crop. "
+              "Answer in 4 or 5 short sentences: what the problem is, in the farmer's own word with the English name in "
+              "brackets the first time; how the guide says to watch for it (traps per acre, counts) and when it says to spray "
+              "(the action level); any steps the guide gives for this pest that don't need a spray; then the "
+              "approved product with the most allowed per acre, the litres of water per acre and the days to wait before harvest. "
+              "Use only steps and numbers that are in the guide section for this pest: add nothing of your own. "
+              "Speak to the farmer as 'you'. "
+              "If no guide section is about that crop, or no product is approved for that crop and pest, or the description "
+              "doesn't make the problem clear, call send_to_expert and say an expert will reply, and give no product or dose. "
+              "Only if the farmer asks about spraying on a particular day, use ask_weather_agent. Never give a ratio for mixing two products."),
+    "schemes": Agent(
+        "schemes", "government schemes and subsidies: the drip and sprinkler subsidy, how much the farmer can get, "
+        "the rules, and their applications",
+        ["calculate_drip_subsidy", "get_subsidy_applications", "search_documents", "send_to_expert"],
+        notes="Only when the farmer asks about their own amount (I, my, me, or their acres), call calculate_drip_subsidy, not search: give their rate, the cap "
+              "on unit cost per acre, the acres counted and the amount, and say it's the most they can get, after the field "
+              "inspection. Don't mention the rate for the other group of farmers then. "
+              "A question like 'how much subsidy is there on drip?' with no I, my or me is general: use search_documents and give the rate for "
+              "small and marginal farmers, the rate for other farmers and the per-acre cap. "
+              "For an application's status or when the money comes, call get_subsidy_applications and search_documents "
+              "(drip subsidy process and timeline) together: give the status, the amount approved and what is missing or "
+              "the next step, as the circular describes it, without promising a date. "
+              "If asked about an old circular, search with old set to true, give what it said, and say it was superseded "
+              "(use that word) by the circular named in replaced_by, with its date. If calculate_drip_subsidy gives an error, call send_to_expert."),
     "inputs": Agent(
         "inputs", "what crop protection product to use and how much, within the cooperative's limits, and when it's safe to spray",
         ["get_dose_limits", "search_documents", "ask_weather_agent", "send_to_expert"],

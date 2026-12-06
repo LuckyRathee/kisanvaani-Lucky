@@ -4,7 +4,7 @@ A voice assistant for farmers of the KrishiSathi cooperative. A farmer asks a qu
 
 This is my submission for the Hiyaku Systems intern hackathon (5–8 Dec 2026).
 
-**Status (Sun 6 Dec):** you can tap the mic, ask in Hindi (or Marathi, Telugu, Tamil, English) about mandi prices, your orders, depot stock, cold storage, your KCC loan, your society account, an insurance claim, the weather, whether it's safe to spray, or how much of a product to use, and hear the answer with its source. Answers about rules (delivery times, booking, deductions, KCC interest, claims) now come from the cooperative's documents, found by search and cited by name and page. The safety checks run before and after the LLM, and banned or restricted chemicals go to an expert as a ticket. Not built yet: the crop health and schemes agents (those questions go to an expert for now), photos, the eval runner and Terraform.
+**Status (Sun 6 Dec):** you can tap the mic, ask in Hindi (or Marathi, Telugu, Tamil, English) about mandi prices, your orders, depot stock, cold storage, your KCC loan, your society account, an insurance claim, the weather, whether it's safe to spray, or how much of a product to use, and hear the answer with its source. Answers about rules (delivery times, booking, deductions, KCC interest, claims) now come from the cooperative's documents, found by search and cited by name and page. You can also describe a pest or disease in your own words ("gulabi sundi", "पत्तियों के नीचे भूरा पाउडर") and get the crop guide's steps and the approved product and dose, or ask how much drip subsidy you can get and where your application stands. A crop with no guide (turmeric) goes to an expert. The safety checks run before and after the LLM, and banned or restricted chemicals go to an expert as a ticket. Not built yet: photos, the eval runner and Terraform.
 
 ## Running it
 
@@ -19,7 +19,7 @@ The first start takes a few minutes longer: it downloads the embedding model (ab
 
 Then open http://localhost:8080 and log in with a farmer ID like `F0001` or a staff ID like `S001`. The demo PIN is in `.env` (`DEMO_PIN`).
 
-Tap the mic and ask, for example, *"इंदौर मंडी में आज सोयाबीन का भाव क्या है?"*, or type the question.
+Tap the mic and ask, for example, *"इंदौर मंडी में आज सोयाबीन का भाव क्या है?"*, or type the question, or tap one of the example questions. The screen's labels follow the farmer's profile language. It uses no web fonts or outside libraries, so it loads on a weak connection, and it follows the phone's dark mode. Under each answer, "How this was answered" shows the agents, the facts used, the time taken and the LLM cost.
 
 What starts:
 - `postgres`: the database
@@ -138,10 +138,10 @@ A question like *"लाल दवा सोयाबीन में कित�
 | market | mandi prices, 4-week trends, cooperative buying rates | price, trend, procurement rate |
 | supply_chain | orders, depot stock, cold storage | my orders, depot stock, cold storage space, my bookings |
 | finance | KCC loan, member account, insurance claims | my loan, my ledger, my claims |
-| schemes | drip subsidy and other schemes | scheme rules (current version only), my applications, subsidy calculator |
+| schemes | drip subsidy and other schemes | subsidy calculator (my category and land, rates read from the current circular), my applications, document search |
 | weather | forecast, safe spraying window | forecast, spray window |
 | inputs | what to spray and how much, within the limits | chemical check, dose limit, guide search; asks weather before saying yes |
-| crop_health | symptoms, photos, local pest names | guide search, photo diagnosis, glossary; asks inputs for treatment |
+| crop_health | pests and diseases, from symptoms or local names | guide search, dose limits, expert hand-off; asks weather before saying a day is fine. Photos come next |
 
 ### Safety rules (enforced in code)
 
@@ -160,6 +160,8 @@ A question like *"लाल दवा सोयाबीन में कित�
 | No document covers it (e.g. turmeric disease) | Sent to an expert rather than guessed |
 | Dark or blurry photo | Asked to retake it |
 | Off-topic | Polite decline |
+
+Three more checks on the answer itself: every record ID in it (claim, order, application) must be in the data; it can't read out a column name (`subsidy_rs`); and a dose must come with the product's label name in English letters, since that's what the farmer has to find at the depot. If the crop health agent finds no approved product for the crop and pest, the question goes to an expert even if the model didn't hand it over. Banned and restricted product names are blanked out of document text before an agent reads it: the cotton guide lists them as a warning, and an agent repeated the list.
 
 When something goes to an expert, the farmer hears that it's been sent, roughly when to expect a reply, and a ticket number. Tickets go to the expert who covers that domain and, where possible, speaks the farmer's language.
 
@@ -192,15 +194,17 @@ If speech to text fails, the farmer can type. If text to speech fails, the answe
 
 English, Hindi, Marathi, Telugu and Tamil, plus mixed Hindi-English ("Soybean ka rate kitna hai?"). The answer comes back in the language the farmer spoke, with the profile's preferred language as a fallback. Refusal and escalation messages are fixed templates in each language, not generated on the fly, so they can be checked once and trusted.
 
+Farmers name pests in their own words: "gulabi sundi", "புகையான்", "గులాబీ రంగు పురుగు". The data pack's glossary maps these to English, and any glossary word found in a question is added to it as a hint ("gulabi sundi = pink bollworm") before routing. It's plain string matching, so it can't invent a meaning. The glossary's slang for products is left out, because one of them is a banned product.
+
 ### Documents and versions
 
 Each document is split by its own section headings, so a dose stays next to the pest it's for, and answers cite the document and page, e.g. *soybean guide, page 2*.
 
 Search returns only sections close to the best match, and the agent reads exactly what gets cited, so an answer can't use a section that isn't in its source line. The cut-offs come from a fixed list of 22 questions, most of them eval questions in Hindi, Marathi, Tamil and Telugu (`services/knowledge/tests/search_queries.py`). Of the 18 that have one right document, 17 put it first. The miss is the tank-mixing question, which the safety rules refuse before any search. Off-topic questions score well below the weakest right answer, so they find nothing.
 
-The manifest and `schemes.csv` say which version is current. The 2025 drip circular is marked superseded and only comes up when someone explicitly asks about the old rules.
+The manifest and `schemes.csv` say which version is current. The 2025 drip circular is marked superseded and only comes up when someone explicitly asks about the old rules, and then on its own: when search returned both circulars together, the answer gave the 2026 rates as the 2025 ones.
 
-The drip subsidy percentages and the per-acre cap only exist inside the circulars. So I pull them into a small rules table when loading, with the document and section noted, and the subsidy maths is done in code.
+The drip subsidy percentages and the per-acre cap only exist inside the circulars. The subsidy calculator reads them from the text of the circular `schemes.csv` names as current, takes the farmer's category and land from their own record, and does the maths in code (55% × ₹60,000 × 3 acres = ₹99,000). If it can't find a rate in the text it refuses and the question goes to an expert, so a new circular can't be half-read.
 
 ### Cost per question
 

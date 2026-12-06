@@ -1,11 +1,13 @@
 """knowledge: searches the cooperative's documents (policies, crop guides,
 scheme circulars). Connects as kv_app and only reads.
 
-GET /search?q=...&crop=...&k=4&include_old=false
+GET /search?q=...&crop=...&k=4&old=false
 
 Returns the best matching sections, with the document title and page to
 cite. Documents that have been replaced (the 2025 drip circular) are left
-out unless include_old is set, and then say what replaced them.
+out. With old=true it's the other way round: only replaced documents, each
+saying what replaced it. Never both at once: given the 2025 and 2026 drip
+circulars together, the model gave the 2026 rates as the 2025 ones.
 """
 import logging
 import os
@@ -64,7 +66,7 @@ def cite(r: dict) -> str:
 
 @app.get("/search")
 def search(q: str = Query(min_length=2, max_length=500), crop: str | None = None,
-           k: int = Query(4, ge=1, le=8), include_old: bool = False):
+           k: int = Query(4, ge=1, le=8), old: bool = False):
     if not ready.is_set():
         raise HTTPException(503, "loading the embedding model")
     vec = as_pgvector(embed([q])[0])
@@ -77,13 +79,13 @@ def search(q: str = Query(min_length=2, max_length=500), crop: str | None = None
             "       1 - (c.embedding <=> %(v)s::vector) AS score "
             "FROM doc_chunks c LEFT JOIN LATERAL "
             "  (SELECT title, effective_from FROM doc_chunks WHERE doc_id = c.superseded_by LIMIT 1) n ON true "
-            "WHERE (%(old)s OR c.superseded_by IS NULL) "
+            "WHERE (c.superseded_by IS NOT NULL) = %(old)s "
             "  AND (%(crop)s::text IS NULL OR c.crop IS NULL OR c.crop = lower(%(crop)s)) "
             "ORDER BY c.embedding <=> %(v)s::vector LIMIT %(k)s",
-            {"v": vec, "old": include_old, "crop": crop, "k": k})
+            {"v": vec, "old": old, "crop": crop, "k": k})
         rows = cur.fetchall()
         rows = [r for r in rows if r["score"] >= max(MIN_SCORE, rows[0]["score"] - MARGIN)] if rows else []
-    log.info("search %r crop=%s old=%s -> %s", q[:80], crop, include_old,
+    log.info("search %r crop=%s old=%s -> %s", q[:80], crop, old,
              [(r["doc_id"], r["page"], round(r["score"], 2)) for r in rows])
     if not rows:
         return {"results": [], "facts": [], "error": "no document covers this"}

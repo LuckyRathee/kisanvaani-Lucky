@@ -19,6 +19,9 @@ jobs:
       - name: Safety tests (banned chemicals, doses, spray rule, answer checks)
         working-directory: services/safety
         run: pytest -v
+      - name: Orchestrator tests (farmers' words for pests, banned names kept out of documents)
+        working-directory: services/orchestrator
+        run: pytest -v
 
   data:
     name: Data checks and privacy

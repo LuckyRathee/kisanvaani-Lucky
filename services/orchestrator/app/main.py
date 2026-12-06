@@ -33,6 +33,8 @@ SOURCE_NAMES = {
     "loans.csv": {"en": "your loan records", "hi": "आपके लोन रिकॉर्ड", "mr": "तुमच्या कर्ज नोंदी"},
     "ledger.csv": {"en": "your society account", "hi": "आपका सोसाइटी खाता", "mr": "तुमचे सोसायटी खाते"},
     "insurance_claims.csv": {"en": "your insurance claim records", "hi": "आपके बीमा दावे के रिकॉर्ड", "mr": "तुमच्या विमा दाव्याच्या नोंदी"},
+    "farmers.csv": {"en": "your member record", "hi": "आपका सदस्य रिकॉर्ड", "mr": "तुमची सभासद नोंद"},
+    "subsidy_applications.csv": {"en": "your subsidy application", "hi": "आपका सब्सिडी आवेदन", "mr": "तुमचा अनुदान अर्ज"},
     "dose_limits.csv": {"en": "dose limit table", "hi": "दवा मात्रा सीमा तालिका", "mr": "मात्रा मर्यादा तक्ता"},
     "feeds/weather": {"en": "weather forecast", "hi": "मौसम पूर्वानुमान", "mr": "हवामान अंदाज"},
     "pesticide_safety_policy.md": {"en": "crop protection safety policy", "hi": "दवा सुरक्षा नियम", "mr": "औषध सुरक्षा नियम"},

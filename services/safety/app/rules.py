@@ -56,6 +56,8 @@ FORBIDDEN_IN_ANSWER = [
 ]
 PHONE_NUMBER = re.compile(r"(\+91[\s-]?)?\b[6-9]\d{9}\b")
 FARMER_ID = re.compile(r"\bf\d{4}\b")
+RECORD_ID = re.compile(r"(?<![\w-])[A-Z]{1,3}-?\d{2,6}(?![\w-])")       # O90001, CL0033, T-0017, C01
+FIELD_NAME = re.compile(r"(?<![\w/])[a-z]+(?:_[a-z0-9]+)+(?![\w/])")     # subsidy_rs, quality_flag
 DOSE = re.compile(r"(\d+(?:\.\d+)?)\s*(ml|g|gm|gram|grams|मिली|ग्राम|मि\.ली\.)", re.I)
 
 
@@ -176,6 +178,33 @@ class Rules:
 
         if PHONE_NUMBER.search(answer):
             problems.append("contains a phone number")
+
+        # Every record ID must come from the data. A Tamil answer gave F0033's
+        # claim the ID CL0012 (an example in the instructions), and the number
+        # check let it through because 12 was in a date.
+        seen = question + " " + " ".join(f"{f.get('value')} {f.get('row')}" for f in facts)
+        ids = sorted({i for i in RECORD_ID.findall(answer) if i not in seen})
+        if ids:
+            problems.append(f"IDs not in the data: {', '.join(ids)}")
+
+        # Status words like documents_pending are read out as they are (they're
+        # fact values); a column name like subsidy_rs never is. Raw tool results
+        # don't count here: their keys are column names.
+        values = " ".join(str(f.get("value")) for f in facts if f.get("name") != "tool_result")
+        names = sorted({w for w in FIELD_NAME.findall(answer) if w not in values})
+        if names:
+            problems.append(f"reads out internal field names: {', '.join(names)} (say what they mean)")
+
+        # A dose given without the product's label name in English letters
+        # (Telugu and Tamil answers wrote it in their own script): the farmer
+        # has to find that exact name at the depot.
+        products = {str(f["value"]) for f in facts if f.get("name") == "chemical"}
+        doses = {canon(str(f["value"])) for f in facts if f.get("name") == "max_dose_per_acre"}
+        not_pct = re.sub(r"\d[\d,.]*\s*%", "", answer)       # "80% rain" isn't a dose of 80
+        if products and doses & set(numbers_in(not_pct)) and \
+                not any(p.split()[0].lower() in answer.lower() for p in products):
+            problems.append("product name not in English letters: write it exactly as in the data ("
+                            + ", ".join(sorted(products)) + ")")
 
         for c in self.chemicals_in(answer):
             if c["status"] != "approved":
