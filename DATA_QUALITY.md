@@ -22,7 +22,11 @@ Flagged as suspect, and it goes down the same "say the date, add a caveat" path 
 
 **3. The Hindi soybean guide and the Marathi onion guide have a broken text layer.**
 Pulling text out of these PDFs gives scrambled Devanagari: vowel signs in the wrong place, and `(cid:N)` codes where characters should be. I checked with two different PDF libraries (pypdf and pdfplumber), and both garble it the same way.
-Each extracted page gets a quick quality score. If it fails, the page is OCR'd with Tesseract (Hindi or Marathi) instead. Each chunk records which method was used.
+Each extracted page gets a quick check (almost no text, or control characters in it). If it fails, the page is OCR'd with Tesseract instead. Each chunk records which method was used.
+
+OCR made its own mistakes, and some were dangerous. With Hindi as the first language Tesseract read the digit 1 as 4, so "15 जून" became "45 जून" and "10 बजे" became "40 बजे". Putting English first fixed the digits. Then no single resolution got every product name: at 300 dpi "Tebucarb" came out as junk, and at 400 dpi "Endovane" (the banned one) did. The useful thing is that the broken text layer still has the right digits and the English product names; only the Devanagari is scrambled. So each OCR'd page of these two guides is checked against it: every number in the text layer has to show up in the OCR text as many times as it does there, and every English product name has to show up too. Each page is tried at 300 and then 400 dpi, and the reading that passes is kept. All three pages pass now, and the tests check this.
+
+What the check doesn't cover: with English first, a few Hindi and Marathi words still come out as Latin junk ("सफ़ेद Herd! ज़्यादा", "चक्र WT"). The numbers, product names and section headings around them are right, so search still finds the right section, but the Devanagari isn't perfect. The scanned 2025 circular has nothing to check against; its numbers (45%, 35%, Rs 55,000 per acre, 5 acres) were checked by reading the OCR output.
 
 **4. The 2025 drip subsidy circular is a scanned image, and it's out of date.**
 There's no text in it at all, and the 2026 circular replaces it.

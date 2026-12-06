@@ -55,6 +55,18 @@ jobs:
         working-directory: services/data-api
         run: pytest -v
 
+  knowledge:
+    name: Document reading and OCR
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # run inside the service's own image so it's the same Tesseract and language packs
+      - run: docker build -t kv-knowledge services/knowledge
+      - name: Reading tests (Word tables, scanned circular, Hindi and Marathi OCR)
+        run: >-
+          docker run --rm -v "$PWD/data-pack:/data:ro" -e DATA_DIR=/data kv-knowledge
+          sh -c "pip install -q pytest==8.3.4 && pytest -v"
+
   lint:
     name: Lint
     runs-on: ubuntu-latest
