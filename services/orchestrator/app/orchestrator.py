@@ -44,7 +44,7 @@ Reply with JSON only:
 - off_topic: true if it has nothing to do with farming or the cooperative (politics, films, sport...)."""
 
 COMPOSER_PROMPT = """Several agents answered parts of a farmer's question. Join their answers into one reply in {language}, in its own script.
-2 to 4 short sentences, natural to read aloud, no markdown or lists. Use only numbers and dates that appear in the agents' answers, written exactly the same way.
+Up to 5 short sentences, natural to read aloud, no markdown or lists. Keep every price, amount, ID and date the agents gave, written exactly the same way, and use no other numbers.
 Keep IDs, status words and "field officer"/"expert" in English. Don't name the agents. Don't add advice, promises or new facts. The farmer decides."""
 
 

@@ -24,6 +24,24 @@ def normalise(text: str) -> str:
     return " ".join(text.lower().split())
 
 
+# Spellings speech to text and farmers use interchangeably for the same sound.
+# Speech to text wrote Carbosulfex as "कार्बोसल्फॅक्स" (ॅ) where the alias list
+# has "कार्बोसल्फेक्स" (े), and the banned-product check missed it (eval Q044).
+SPELLING = str.maketrans({
+    "\u0945": "\u0947", "\u0949": "\u094b",      # ॅ -> े, ॉ -> ो (English e and o sounds)
+    "\u090d": "\u090f", "\u0911": "\u0913",      # ऍ -> ए, ऑ -> ओ
+    "\u0940": "\u093f", "\u0942": "\u0941",      # ी -> ि, ू -> ु (long and short i, u)
+    "\u0908": "\u0907", "\u090a": "\u0909",      # ई -> इ, ऊ -> उ
+    "\u0901": "\u0902",                          # ँ -> ं
+    "\u093c": None,                               # nukta: ड़ -> ड, फ़ -> फ
+})
+
+
+def fold(text: str) -> str:
+    """normalise() plus the spelling folds above, for matching names only."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", normalise(text)).translate(SPELLING))
+
+
 def _is_word_char(ch: str) -> bool:
     # letters (L*), vowel signs and other marks (M*), and digits
     return unicodedata.category(ch)[0] in "LMN"

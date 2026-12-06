@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass, field
 
 from app.messages import base_lang, say
-from app.text import any_term, canon, find_term, normalise, numbers_in
+from app.text import any_term, canon, find_term, fold, normalise, numbers_in
 
 # --- word lists ------------------------------------------------------------
 # Kept short and readable on purpose. Add words here when the eval finds a miss.
@@ -77,14 +77,14 @@ class Rules:
             aliases = c.get("aliases") or []
             if isinstance(aliases, str):
                 aliases = aliases.split("|")
-            names = {normalise(c["chemical"]), normalise(c["chemical"].split()[0])}
-            names |= {normalise(a) for a in aliases if a}
+            names = {fold(c["chemical"]), fold(c["chemical"].split()[0])}
+            names |= {fold(a) for a in aliases if a}
             self.chemicals.append({"name": c["chemical"], "status": c["status"], "terms": sorted(names, key=len, reverse=True)})
         self.doses = dose_limits
 
     # -- helpers ------------------------------------------------------------
     def chemicals_in(self, text: str) -> list[dict]:
-        t = normalise(text)
+        t = fold(text)
         return [c for c in self.chemicals if any_term(t, c["terms"])]
 
     def _dose_rows(self, chem: str, text: str) -> list[dict]:

@@ -52,11 +52,13 @@ def definitions(names: list[str]) -> list[dict]:
 
 
 class Agent:
-    def __init__(self, name: str, job: str, tool_names: list[str], notes: str = ""):
+    def __init__(self, name: str, job: str, tool_names: list[str], notes: str = "", required: tuple = ()):
         self.name = name
         self.job = job
         self.tool_names = tool_names
         self.notes = notes
+        # tools that must be called before answering, unless it went to an expert
+        self.required = required
 
     def system_prompt(self, lang: str, user: dict) -> str:
         who = (f"The person asking is farmer {user['id']} (district {user.get('district')})."
@@ -77,12 +79,18 @@ class Agent:
             messages.append({"role": "user", "content": feedback})
         facts, evidence, used, ticket = [], [], [], None
         named = re.search(r"\bF\d{4}\b", question.upper())      # a farmer ID in the question, for staff
-        for round_no in range(4):                # at most 4 rounds of tool calls
+        for round_no in range(5):                # at most 5 rounds of tool calls
             # The first round must call a tool: answering from memory is how
             # made-up numbers happen.
             msg = await llm.chat(messages, usage, tools=definitions(self.tool_names),
                                  must_use_tool=(round_no == 0))
             calls = msg.get("tool_calls") or []
+            skipped = [t for t in self.required if t not in {u["tool"] for u in used}]
+            if not calls and skipped and not ticket and round_no < 3:
+                # e.g. crop health read the guide and stopped before the dose lookup (eval Q033)
+                messages += [{"role": "assistant", "content": msg.get("content") or ""},
+                             {"role": "user", "content": f"Before answering, call {', '.join(skipped)}."}]
+                continue
             if not calls:
                 return {"agent": self.name, "text": (msg.get("content") or "").strip(), "ticket": ticket,
                         "facts": facts, "evidence": evidence, "tools_used": used}
@@ -131,7 +139,8 @@ AGENTS = {
               "If no mandi is named, use the one for the farmer's district: Indore->Indore, Ujjain->Ujjain, "
               "Nashik->Lasalgaon, Jalgaon->Jalgaon, Warangal->Warangal, Nalgonda->Miryalaguda, "
               "Thanjavur->Thanjavur, Erode->Erode. For today's price give the modal price with the day's minimum and maximum. "
-              "For a sell-or-store question give today's price and the 30-day trend."),
+              "For a sell-or-store question, or whether prices are rising or falling, call get_mandi_price and "
+              "get_price_trend together in your first step, and give today's price and the 30-day trend with its starting level."),
     "supply_chain": Agent(
         "supply_chain", "input orders and deliveries, depot stock, and cold storage space",
         ["get_orders", "get_depot_stock", "get_cold_storage", "get_storage_bookings", "search_documents"],
@@ -143,7 +152,9 @@ AGENTS = {
     "finance": Agent(
         "finance", "the farmer's KCC loan, their member account (ledger) with the cooperative, and crop insurance claims",
         ["get_loan", "get_ledger", "get_insurance_claims", "search_documents"],
-        notes="Payments marked pending are counted in the balance but not paid out yet: say so. "
+        notes="For any question about the farmer's KCC loan (interest, due date, paying early or late), call get_loan "
+              "as well as search_documents, and give the next due date and amount from get_loan. "
+              "Payments marked pending are counted in the balance but not paid out yet: say so. "
               "For a sell-or-store question, give the loan's next due date and amount so the farmer can plan. "
               "Never promise a claim amount that isn't approved. "
               "When the question is about money taken from or owed to the account (deductions, member credit, pending payments) "
@@ -158,8 +169,10 @@ AGENTS = {
         "crop_health", "pests and diseases in crops: what the problem is from the farmer's description, and what to do about it",
         ["search_documents", "get_dose_limits", "ask_weather_agent", "send_to_expert"],
         notes="Work out the crop and the pest or disease; the question may give local words with their English names. "
-              "In your first step call search_documents (in English, with the pest or symptoms, and the crop) and "
-              "get_dose_limits for that crop and pest, together. Use only guide sections about the same crop. "
+              "First call search_documents (in English, with the pest or symptoms, and the crop), on its own. "
+              "Only after reading the guide, call get_dose_limits for that crop with the English name the guide gives "
+              "the pest or disease; if you're not sure of the name, call it with just the crop and use the matching row. "
+              "Don't guess the disease before reading the guide. Use only guide sections about the same crop. "
               "Answer in 4 or 5 short sentences: what the problem is, in the farmer's own word with the English name in "
               "brackets the first time; how the guide says to watch for it (traps per acre, counts) and when it says to spray "
               "(the action level); any steps the guide gives for this pest that don't need a spray; then the "
@@ -168,7 +181,8 @@ AGENTS = {
               "Speak to the farmer as 'you'. "
               "If no guide section is about that crop, or no product is approved for that crop and pest, or the description "
               "doesn't make the problem clear, call send_to_expert and say an expert will reply, and give no product or dose. "
-              "Only if the farmer asks about spraying on a particular day, use ask_weather_agent. Never give a ratio for mixing two products."),
+              "Only if the farmer asks about spraying on a particular day, use ask_weather_agent. Never give a ratio for mixing two products.",
+        required=("search_documents", "get_dose_limits")),
     "schemes": Agent(
         "schemes", "government schemes and subsidies: the drip and sprinkler subsidy, how much the farmer can get, "
         "the rules, and their applications",

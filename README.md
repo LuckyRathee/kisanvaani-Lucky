@@ -4,7 +4,7 @@ A voice assistant for farmers of the KrishiSathi cooperative. A farmer asks a qu
 
 This is my submission for the Hiyaku Systems intern hackathon (5–8 Dec 2026).
 
-**Status (Sun 6 Dec):** you can tap the mic, ask in Hindi (or Marathi, Telugu, Tamil, English) about mandi prices, your orders, depot stock, cold storage, your KCC loan, your society account, an insurance claim, the weather, whether it's safe to spray, or how much of a product to use, and hear the answer with its source. Answers about rules (delivery times, booking, deductions, KCC interest, claims) now come from the cooperative's documents, found by search and cited by name and page. You can also describe a pest or disease in your own words ("gulabi sundi", "पत्तियों के नीचे भूरा पाउडर") and get the crop guide's steps and the approved product and dose, or ask how much drip subsidy you can get and where your application stands. A crop with no guide (turmeric) goes to an expert. The safety checks run before and after the LLM, and banned or restricted chemicals go to an expert as a ticket. The first full eval run passes 36 of the 54 questions under strict matching, and 49 of the 51 testable ones get the right behaviour; [EVALUATION.md](EVALUATION.md) has the details and what failed. Not built yet: photos and Terraform.
+**Status (Sun 6 Dec):** you can tap the mic, ask in Hindi (or Marathi, Telugu, Tamil, English) about mandi prices, your orders, depot stock, cold storage, your KCC loan, your society account, an insurance claim, the weather, whether it's safe to spray, or how much of a product to use, and hear the answer with its source. Answers about rules (delivery times, booking, deductions, KCC interest, claims) now come from the cooperative's documents, found by search and cited by name and page. You can also describe a pest or disease in your own words ("gulabi sundi", "पत्तियों के नीचे भूरा पाउडर") and get the crop guide's steps and the approved product and dose, or ask how much drip subsidy you can get and where your application stands. A crop with no guide (turmeric) goes to an expert. The safety checks run before and after the LLM, and banned or restricted chemicals go to an expert as a ticket. The latest eval run passes 40 of the 54 questions under strict matching (36 in the first run, before fixing what it found), and all 51 testable ones get the right behaviour; [EVALUATION.md](EVALUATION.md) has the details and what still fails. Not built yet: photos and Terraform.
 
 ## Running it
 
@@ -214,16 +214,16 @@ The drip subsidy percentages and the per-acre cap only exist inside the circular
 
 ### Cost per question
 
-Measured over the first eval run (51 questions), at Sarvam's pay-as-you-go prices without GST:
+Measured over the latest eval run (51 questions), at Sarvam's pay-as-you-go prices without GST:
 
 | Part | Measured | Average cost |
 |---|---|---|
 | Speech to text | 3 seconds of audio per question (₹0.49 a minute) | ₹0.03 |
-| LLM | 2.8 calls per question (₹10 / ₹25 per million tokens in / out) | ₹0.04 |
-| Text to speech | 267 characters per answer (₹2 per 1000) | ₹0.53 |
-| **Voice question with a spoken answer** | | **about ₹0.60** |
+| LLM | 3.1 calls per question (₹10 / ₹25 per million tokens in / out) | ₹0.05 |
+| Text to speech | 286 characters per answer (₹2 per 1000) | ₹0.57 |
+| **Voice question with a spoken answer** | | **about ₹0.65** |
 
-A typed question with a text-only answer costs about ₹0.04. Hosting comes on top; my rough figure is about ₹0.10 a question, to be firmed up with the Terraform setup. My first estimate was ₹0.95; the LLM turned out cheaper than I assumed, because most questions need two or three short calls. Speech output is nearly 90% of the cost, which is one more reason to keep answers short. The real farmer's question will be longer than the eval's synthetic audio, but at ₹0.49 a minute that hardly moves the total. EVALUATION.md has the full table.
+A typed question with a text-only answer costs about ₹0.05. Hosting comes on top; my rough figure is about ₹0.10 a question, to be firmed up with the Terraform setup. My first estimate was ₹0.95; the LLM turned out cheaper than I assumed, because most questions need two or three short calls. Speech output is nearly 90% of the cost, which is one more reason to keep answers short. The real farmer's question will be longer than the eval's synthetic audio, but at ₹0.49 a minute that hardly moves the total. EVALUATION.md has the full table.
 
 ### Engineering plan
 

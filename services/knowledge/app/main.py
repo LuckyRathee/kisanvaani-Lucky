@@ -84,7 +84,11 @@ def search(q: str = Query(min_length=2, max_length=500), crop: str | None = None
             "ORDER BY c.embedding <=> %(v)s::vector LIMIT %(k)s",
             {"v": vec, "old": old, "crop": crop, "k": k})
         rows = cur.fetchall()
-        rows = [r for r in rows if r["score"] >= max(MIN_SCORE, rows[0]["score"] - MARGIN)] if rows else []
+        # A question about old rules is about one short replaced document, so all
+        # its matching sections come back: the 2025 circular's rate section,
+        # under a garbled OCR heading, scored 0.07 below its title section.
+        cut = MIN_SCORE if old or not rows else max(MIN_SCORE, rows[0]["score"] - MARGIN)
+        rows = [r for r in rows if r["score"] >= cut]
     log.info("search %r crop=%s old=%s -> %s", q[:80], crop, old,
              [(r["doc_id"], r["page"], round(r["score"], 2)) for r in rows])
     if not rows:
