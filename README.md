@@ -4,7 +4,7 @@ A voice assistant for farmers of the KrishiSathi cooperative. A farmer asks a qu
 
 This is my submission for the Hiyaku Systems intern hackathon (5–8 Dec 2026).
 
-**Status (Sun 6 Dec):** you can tap the mic, ask in Hindi (or Marathi, Telugu, Tamil, English) about mandi prices, your orders, depot stock, cold storage, your KCC loan, your society account, an insurance claim, the weather, whether it's safe to spray, or how much of a product to use, and hear the answer with its source. Answers about rules (delivery times, booking, deductions, KCC interest, claims) now come from the cooperative's documents, found by search and cited by name and page. You can also describe a pest or disease in your own words ("gulabi sundi", "पत्तियों के नीचे भूरा पाउडर") and get the crop guide's steps and the approved product and dose, or ask how much drip subsidy you can get and where your application stands. A crop with no guide (turmeric) goes to an expert. The safety checks run before and after the LLM, and banned or restricted chemicals go to an expert as a ticket. Not built yet: photos, the eval runner and Terraform.
+**Status (Sun 6 Dec):** you can tap the mic, ask in Hindi (or Marathi, Telugu, Tamil, English) about mandi prices, your orders, depot stock, cold storage, your KCC loan, your society account, an insurance claim, the weather, whether it's safe to spray, or how much of a product to use, and hear the answer with its source. Answers about rules (delivery times, booking, deductions, KCC interest, claims) now come from the cooperative's documents, found by search and cited by name and page. You can also describe a pest or disease in your own words ("gulabi sundi", "पत्तियों के नीचे भूरा पाउडर") and get the crop guide's steps and the approved product and dose, or ask how much drip subsidy you can get and where your application stands. A crop with no guide (turmeric) goes to an expert. The safety checks run before and after the LLM, and banned or restricted chemicals go to an expert as a ticket. The first full eval run passes 36 of the 54 questions under strict matching, and 49 of the 51 testable ones get the right behaviour; [EVALUATION.md](EVALUATION.md) has the details and what failed. Not built yet: photos and Terraform.
 
 ## Running it
 
@@ -37,6 +37,12 @@ To run the tests without Docker:
 ```bash
 cd services/loader && pip install pytest psycopg[binary] && pytest -q
 cd services/safety && pip install pytest fastapi httpx && pytest -q
+```
+
+To ask all 54 eval questions through the running app and grade the answers (results go to `eval/runs/`, see [EVALUATION.md](EVALUATION.md)):
+
+```bash
+docker compose --profile eval run --rm eval
 ```
 
 The privacy tests need the loaded database (`APP_DATABASE_URL` pointing at it as `kv_app`), so they run in CI. GitHub Actions runs all of these on every push, plus a lint and a Docker build. A failing safety test fails the build.
@@ -208,24 +214,23 @@ The drip subsidy percentages and the per-acre cap only exist inside the circular
 
 ### Cost per question
 
-Rough estimate for one voice question with a spoken answer, at Sarvam's pay-as-you-go prices:
+Measured over the first eval run (51 questions), at Sarvam's pay-as-you-go prices without GST:
 
-| Part | Assumption | Cost |
+| Part | Measured | Average cost |
 |---|---|---|
-| Speech to text | 15 seconds of audio | ₹0.12 |
-| LLM | about 3 calls, ~9,000 tokens in, ~800 out | ₹0.11 |
-| Text to speech | about 300 characters | ₹0.60 |
-| Hosting | small cloud setup spread over questions | ~₹0.10 |
-| **Total** | | **about ₹0.95 (roughly 1 US cent)** |
+| Speech to text | 3 seconds of audio per question (₹0.49 a minute) | ₹0.03 |
+| LLM | 2.8 calls per question (₹10 / ₹25 per million tokens in / out) | ₹0.04 |
+| Text to speech | 267 characters per answer (₹2 per 1000) | ₹0.53 |
+| **Voice question with a spoken answer** | | **about ₹0.60** |
 
-A typed question with a text-only answer is about ₹0.20. Speech output is the biggest cost, which is one more reason to keep answers short. I'll refine these numbers with real measurements once the eval runs.
+A typed question with a text-only answer costs about ₹0.04. Hosting comes on top; my rough figure is about ₹0.10 a question, to be firmed up with the Terraform setup. My first estimate was ₹0.95; the LLM turned out cheaper than I assumed, because most questions need two or three short calls. Speech output is nearly 90% of the cost, which is one more reason to keep answers short. The real farmer's question will be longer than the eval's synthetic audio, but at ₹0.49 a minute that hardly moves the total. EVALUATION.md has the full table.
 
 ### Engineering plan
 
 - **One command:** `docker compose up --build`, after copying `.env.example` to `.env` and adding a Sarvam API key.
 - **CI (GitHub Actions):** lint, unit tests, the safety test suite (no network, model responses mocked), privacy tests against a real Postgres, Docker build, and Terraform checks. A failing safety test fails the build.
 - **Terraform:** a cloud-neutral app module on Kubernetes, plus small AWS and GCP examples. Not deployed.
-- **Evaluation:** a script that logs in as each question's user, asks it (voice questions go through text-to-speech and back through speech-to-text), and grades the answer. Results by language and domain, plus separate safety and privacy tables, go in EVALUATION.md.
+- **Evaluation:** `eval/run_eval.py` logs in as each question's user and asks it; voice questions go through text-to-speech and back through the mic's own route. `eval/grade.py` grades each answer strictly (its tests run in CI), and `eval/report.py` writes the results by language and domain, plus separate safety and privacy tables, into EVALUATION.md.
 
 ### Order I'm building in
 

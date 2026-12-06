@@ -22,6 +22,9 @@ jobs:
       - name: Orchestrator tests (farmers' words for pests, banned names kept out of documents)
         working-directory: services/orchestrator
         run: pytest -v
+      - name: Eval grader tests (how answers are matched and judged)
+        working-directory: eval
+        run: pytest -v
 
   data:
     name: Data checks and privacy
@@ -75,7 +78,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: pipx run ruff check services --select E9,F
+      - run: pipx run ruff check services eval --select E9,F
 
   build:
     name: Docker build

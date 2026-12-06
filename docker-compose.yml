@@ -128,6 +128,22 @@ services:
       speech:
         condition: service_started
 
+  # Not started by `docker compose up`. Runs the eval questions through the
+  # gateway: docker compose --profile eval run --rm eval
+  eval:
+    build: ./eval
+    profiles: ["eval"]
+    environment:
+      GATEWAY_URL: http://gateway:8000
+      SPEECH_URL: http://speech:8000
+      DEMO_PIN: ${DEMO_PIN}
+      TZ: Asia/Kolkata
+    volumes:
+      - ./eval:/eval
+      - ./data-pack:/data:ro
+    depends_on:
+      - gateway
+
 volumes:
   pgdata:
   models:
