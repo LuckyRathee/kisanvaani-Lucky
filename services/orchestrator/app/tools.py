@@ -12,9 +12,11 @@ import httpx
 
 DATA_API = os.environ.get("DATA_API_URL", "http://data-api:8000")
 SAFETY = os.environ.get("SAFETY_URL", "http://safety:8000")
+KNOWLEDGE = os.environ.get("KNOWLEDGE_URL", "http://knowledge:8000")
 TODAY = date.fromisoformat(os.environ.get("APP_NOW", "2026-12-01T21:30:00+05:30")[:10])
 client = httpx.AsyncClient(base_url=DATA_API, timeout=15)
 safety_client = httpx.AsyncClient(base_url=SAFETY, timeout=15)
+knowledge_client = httpx.AsyncClient(base_url=KNOWLEDGE, timeout=20)
 
 
 class NotAllowed(Exception):
@@ -35,7 +37,8 @@ DISTRICT = {"type": "string", "description": "District in English, e.g. Indore, 
 DAY = {"type": "string", "description": "Date as YYYY-MM-DD. Leave out for tomorrow."}
 
 # name -> (definition, path, which args go in the query)
-# Paths starting with "safety:" go to the safety service, the rest to data-api.
+# Paths starting with "safety:" go to the safety service, "knowledge:" to document
+# search, the rest to data-api.
 TOOLS = {
     "get_weather_forecast": (
         _fn("get_weather_forecast", "7-day weather forecast for a district: rain chance, rain mm, wind, temperature.",
@@ -52,6 +55,16 @@ TOOLS = {
             {"crop": CROP, "target": {"type": "string", "description": "Pest or disease in English, e.g. girdle beetle, rust, pink bollworm"},
              "chemical": {"type": "string", "description": "Product name, if the farmer named one"}}, ["crop"]),
         "/dose-limits", ("crop", "target", "chemical")),
+    "search_documents": (
+        _fn("search_documents", "Search the cooperative's documents for rules and how-to: its policies (member payments and "
+            "credit, input ordering and delivery, cold storage booking, pesticide safety), crop guides (soybean, cotton, paddy, "
+            "onion: pests, diseases, traps, sowing, storage), the drip subsidy circular, and the KCC loan and crop insurance guides. "
+            "Gives the matching sections with the document name.",
+            {"q": {"type": "string", "description": "What to look for, in English, e.g. 'pink bollworm pheromone trap action level'"},
+             "crop": {"type": "string", "description": "Crop in English, lowercase, if the question is about one"},
+             "include_old": {"type": "boolean", "description": "True only if the farmer asks about old or previous rules"}},
+            ["q"]),
+        "knowledge:/search", ("q", "crop", "include_old")),
     "get_mandi_price": (
         _fn("get_mandi_price", "Latest price of a crop at a mandi, checked against the live price feed. Includes warnings if the data is old or looks wrong.",
             {"mandi": MANDI, "commodity": CROP}, ["mandi", "commodity"]),
@@ -111,6 +124,14 @@ async def run(name: str, args: dict, user: dict, token: str, farmer_in_question:
     if "date" in query_keys and "date" not in params:
         params["date"] = (TODAY + timedelta(days=1)).isoformat()      # "tomorrow"
     private = "{fid}" in TOOLS[name][1]
+    if path.startswith("knowledge:"):
+        try:
+            r = await knowledge_client.get(path.removeprefix("knowledge:"), params=params)
+            r.raise_for_status()
+            return r.json()
+        except httpx.HTTPError:
+            # search being down shouldn't sink an answer that the other tools can give
+            return {"error": "document search is not available right now", "facts": []}
     if path.startswith("safety:"):
         r = await safety_client.get(path.removeprefix("safety:"), params=params)
         return r.json() if r.status_code == 200 else {"error": r.json().get("detail", "not available"), "facts": []}

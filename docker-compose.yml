@@ -44,6 +44,38 @@ services:
       interval: 5s
       retries: 20
 
+  # Runs once after the loader: reads, OCRs and embeds the documents into
+  # doc_chunks, skipping any that haven't changed, then exits. The first run
+  # downloads the embedding model (about 2.3 GB) into the models volume.
+  knowledge-ingest:
+    build: ./services/knowledge
+    image: kisanvaani-knowledge
+    command: ["python", "-m", "app.ingest"]
+    environment:
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/kisanvaani
+    volumes:
+      - ./data-pack:/data:ro
+      - models:/models
+    depends_on:
+      loader:
+        condition: service_completed_successfully
+
+  knowledge:
+    build: ./services/knowledge
+    image: kisanvaani-knowledge
+    environment:
+      DATABASE_URL: postgresql://kv_app:${APP_DB_PASSWORD}@postgres:5432/kisanvaani
+    volumes:
+      - models:/models
+    depends_on:
+      knowledge-ingest:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      retries: 30
+      start_period: 120s
+
   safety:
     build: ./services/safety
     environment:
@@ -68,9 +100,12 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       DATA_API_URL: http://data-api:8000
       SAFETY_URL: http://safety:8000
+      KNOWLEDGE_URL: http://knowledge:8000
       APP_NOW: ${APP_NOW}
     depends_on:
       safety:
+        condition: service_healthy
+      knowledge:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
@@ -95,3 +130,4 @@ services:
 
 volumes:
   pgdata:
+  models:

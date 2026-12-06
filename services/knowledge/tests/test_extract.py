@@ -44,9 +44,11 @@ def test_markdown_front_matter_is_dropped():
     assert not text.startswith("---")
 
 
-def test_word_tables_are_read():
+def test_word_tables_are_read_in_place():
     text = read("KB-COOP-ORD-EN")[0]["text"]
     assert " | " in text                    # the table rows come through
+    # under their own heading, not at the end of the document
+    assert text.index("3. Order status") < text.index("dispatched |") < text.index("4. Delivery time")
 
 
 def test_english_pdf_reads_as_text():

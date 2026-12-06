@@ -11,7 +11,7 @@ import re
 MD_HEADING = re.compile(r"^\s*#{1,6}\s+\S")
 NUMBERED = re.compile(r"^\s*\d{1,2}\.\s+\S")
 MAX_CHARS = 900
-MIN_CHARS = 200
+MIN_CHARS = 80        # only a stray line joins the section before; short sections search fine
 
 
 def is_heading(line: str) -> bool:

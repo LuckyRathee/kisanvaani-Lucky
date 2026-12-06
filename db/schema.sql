@@ -274,6 +274,34 @@ CREATE TABLE data_issues (
 );
 
 -- ---------------------------------------------------------------------------
+-- Knowledge documents, cut into chunks with an embedding each. Filled by the
+-- knowledge-ingest container, not the loader, and kept between restarts like
+-- tickets: re-embedding everything every start would be slow. A chunk is
+-- redone only when its document, the model or the reading code changes
+-- (content_hash). All of it is public, so no row-level security here.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS doc_chunks (
+  doc_id          text NOT NULL,
+  chunk_no        int  NOT NULL,
+  path            text NOT NULL,
+  title           text NOT NULL,
+  version         int,
+  effective_from  date,
+  superseded_by   text,              -- set on the 2025 drip circular
+  language        text NOT NULL,
+  domains         text[] NOT NULL,
+  states          text[] NOT NULL,   -- {ALL} or e.g. {Maharashtra,Telangana}
+  crop            text,
+  page            int  NOT NULL,
+  heading         text,
+  text            text NOT NULL,
+  method          text NOT NULL,     -- text | ocr
+  content_hash    text NOT NULL,
+  embedding       vector(1024) NOT NULL,
+  PRIMARY KEY (doc_id, chunk_no)
+);
+
+-- ---------------------------------------------------------------------------
 -- The app role. Services connect as kv_app, which is not a superuser and does
 -- not own the tables, so row-level security always applies to it.
 -- ---------------------------------------------------------------------------

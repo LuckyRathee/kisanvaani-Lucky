@@ -15,6 +15,9 @@ from collections import Counter
 from pathlib import Path
 
 import docx
+from docx.oxml.ns import qn
+from docx.table import Table
+from docx.text.paragraph import Paragraph
 import pypdf
 import pypdfium2
 import pytesseract
@@ -87,11 +90,16 @@ def read_pdf(path: Path, lang: str, scanned: bool) -> list[dict]:
 
 
 def read_docx(path: Path) -> list[dict]:
+    """Paragraphs and tables in the order they appear, so a table stays under
+    its heading (the order status table belongs to "3. Order status")."""
     d = docx.Document(path)
-    lines = [p.text for p in d.paragraphs]
-    for table in d.tables:                      # tables matter: rates and timelines live in them
-        for r in table.rows:
-            lines.append(" | ".join(c.text.strip() for c in r.cells))
+    lines = []
+    for block in d.element.body.iterchildren():
+        if block.tag == qn("w:p"):
+            lines.append(Paragraph(block, d).text)
+        elif block.tag == qn("w:tbl"):
+            for r in Table(block, d).rows:
+                lines.append(" | ".join(c.text.strip() for c in r.cells))
     return [{"page": 1, "text": clean("\n".join(lines)), "method": "text"}]
 
 

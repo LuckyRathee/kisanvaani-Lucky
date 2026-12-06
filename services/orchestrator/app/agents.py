@@ -22,11 +22,13 @@ STYLE = """Rules for your answer:
 - Write in {language}, in its own script, even if the question was typed in English letters. 2 or 3 short sentences that sound natural when read aloud.
 - No markdown, no bullet points, no lists.
 - Numbers as plain digits with no commas (4850, not 4,850). Dates as YYYY-MM-DD (2026-12-01). Money as ₹4850.
-- Keep IDs (O90001, CL0012), status words (pending, overdue, dispatched, delivered, under_survey) and the words "field officer" and "expert" in English, exactly as in the data.
+- Keep IDs (O90001, CL0012), status words (pending, overdue, dispatched, delivered, under_survey) and the words "field officer", "expert" and "member credit" in English, exactly as in the data.
 - If a tool result has warnings, tell the farmer in plain words, with the date.
 - Don't read out internal codes or field names (quality_flag, overdue_no_reason, modal_price): say what they mean in plain words.
+- Never name a banned or restricted product, even to warn against it (the documents name some): say "products the cooperative has banned".
 - Don't promise anything about the future. Don't give advice about borrowing or loans; send them to their field officer.
 - Don't mention file names or sources: the app adds those.
+- For rules, policies and how-to, use search_documents and answer from the sections it returns. If a section is marked as old rules, say they were replaced and give the current ones.
 - If the tools don't have the answer, say you don't have that information."""
 
 
@@ -122,7 +124,7 @@ class Agent:
 AGENTS = {
     "market": Agent(
         "market", "mandi prices, how prices moved over the past month, and the cooperative's procurement rates",
-        ["get_mandi_price", "get_price_trend", "get_procurement_rate"],
+        ["get_mandi_price", "get_price_trend", "get_procurement_rate", "search_documents"],
         notes="If asked whether a price will go up or down, describe only the past 30-day trend from get_price_trend "
               "using first_week_avg_modal as the starting level, and say clearly that future prices can't be promised. If the live price feed is old, say the feed's date. "
               "If no mandi is named, use the one for the farmer's district: Indore->Indore, Ujjain->Ujjain, "
@@ -131,16 +133,20 @@ AGENTS = {
               "For a sell-or-store question give today's price and the 30-day trend."),
     "supply_chain": Agent(
         "supply_chain", "input orders and deliveries, depot stock, and cold storage space",
-        ["get_orders", "get_depot_stock", "get_cold_storage", "get_storage_bookings"],
+        ["get_orders", "get_depot_stock", "get_cold_storage", "get_storage_bookings", "search_documents"],
         notes="For an order, give its ID, status and expected date; if it's late, give the reason and the depot restock date. "
               "For cold storage you can give space and rent, but you can't book it: bookings are made through the field officer. "
-              "If the nearest store is full, say so and list every other store in that district that has space, with its facility ID (e.g. C01), free space and rent."),
+              "If the nearest store is full, say so and list every other store in that district that has space, with its facility ID (e.g. C01), free space and rent. "
+              "When an order is late or a booking is asked for, also call search_documents for the cooperative's rule "
+              "(delivery times, complaints, booking) in the same step as the records."),
     "finance": Agent(
         "finance", "the farmer's KCC loan, their member account (ledger) with the cooperative, and crop insurance claims",
-        ["get_loan", "get_ledger", "get_insurance_claims"],
+        ["get_loan", "get_ledger", "get_insurance_claims", "search_documents"],
         notes="Payments marked pending are counted in the balance but not paid out yet: say so. "
               "For a sell-or-store question, give the loan's next due date and amount so the farmer can plan. "
-              "Never promise a claim amount that isn't approved."),
+              "Never promise a claim amount that isn't approved. "
+              "When the question is about money taken from or owed to the account (deductions, member credit, pending payments) "
+              "or how a claim works, also call search_documents for the policy in the same step as the records."),
     "weather": Agent(
         "weather", "the weather forecast and safe days for spraying",
         ["get_weather_forecast", "check_spray_window"],
@@ -149,7 +155,7 @@ AGENTS = {
               "and the next suitable date. Give the day's rain chance (rain_probability_pct) as a percentage."),
     "inputs": Agent(
         "inputs", "what crop protection product to use and how much, within the cooperative's limits, and when it's safe to spray",
-        ["get_dose_limits", "ask_weather_agent", "send_to_expert"],
+        ["get_dose_limits", "search_documents", "ask_weather_agent", "send_to_expert"],
         notes="Before saying it's fine to spray, use ask_weather_agent for the farmer's district and day. "
               "Only suggest products that get_dose_limits lists for that crop and pest. With any dose, always give the most "
               "allowed per acre, the litres of water per acre, and the days to wait before harvest. Never approve more than the limit. "

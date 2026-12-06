@@ -36,7 +36,20 @@ SOURCE_NAMES = {
     "dose_limits.csv": {"en": "dose limit table", "hi": "दवा मात्रा सीमा तालिका", "mr": "मात्रा मर्यादा तक्ता"},
     "feeds/weather": {"en": "weather forecast", "hi": "मौसम पूर्वानुमान", "mr": "हवामान अंदाज"},
     "pesticide_safety_policy.md": {"en": "crop protection safety policy", "hi": "दवा सुरक्षा नियम", "mr": "औषध सुरक्षा नियम"},
+    # knowledge documents
+    "cold_storage_booking_policy.md": {"en": "cold storage booking policy", "hi": "कोल्ड स्टोरेज बुकिंग नियम", "mr": "शीतगृह बुकिंग धोरण"},
+    "input_ordering_policy.docx": {"en": "input ordering policy", "hi": "खाद-बीज ऑर्डर नियम", "mr": "निविष्ठा मागणी धोरण"},
+    "member_payments_policy.pdf": {"en": "member payments policy", "hi": "सदस्य भुगतान नियम", "mr": "सभासद देयक धोरण"},
+    "cotton_pest_guide_en.docx": {"en": "cotton pest guide", "hi": "कपास कीट मार्गदर्शिका", "mr": "कापूस कीड मार्गदर्शक"},
+    "onion_storage_guide_mr.pdf": {"en": "onion storage guide", "hi": "प्याज़ भंडारण मार्गदर्शिका", "mr": "कांदा साठवण मार्गदर्शक"},
+    "paddy_guide_en.pdf": {"en": "paddy crop guide", "hi": "धान फसल मार्गदर्शिका", "mr": "भात पीक मार्गदर्शक"},
+    "soybean_guide_hi.pdf": {"en": "soybean crop guide", "hi": "सोयाबीन फसल मार्गदर्शिका", "mr": "सोयाबीन पीक मार्गदर्शक"},
+    "crop_insurance_claims_guide.docx": {"en": "crop insurance claims guide", "hi": "फसल बीमा दावा मार्गदर्शिका", "mr": "पीक विमा दावा मार्गदर्शक"},
+    "drip_subsidy_circular_2025_scanned.pdf": {"en": "2025 drip subsidy circular (replaced)", "hi": "2025 ड्रिप सब्सिडी परिपत्र (पुराना)", "mr": "2025 ठिबक अनुदान परिपत्रक (जुने)"},
+    "drip_subsidy_circular_2026.pdf": {"en": "2026 drip subsidy circular", "hi": "2026 ड्रिप सब्सिडी परिपत्र", "mr": "2026 ठिबक अनुदान परिपत्रक"},
+    "kcc_loan_guide.md": {"en": "KCC loan guide", "hi": "केसीसी लोन मार्गदर्शिका", "mr": "केसीसी कर्ज मार्गदर्शक"},
 }
+PAGE_WORD = {"en": "page", "hi": "पेज", "mr": "पान", "te": "పేజీ", "ta": "பக்கம்"}
 SOURCE_WORD = {"en": "Source", "hi": "स्रोत", "mr": "स्रोत", "te": "మూలం", "ta": "ஆதாரம்"}
 
 
@@ -82,8 +95,10 @@ def source_line(sources: list[str], as_of: list | None, lang: str) -> str:
     if not sources:
         return ""
     def name(s):
+        s, _, page = s.partition("#page=")          # documents: soybean_guide_hi.pdf#page=2
         known = SOURCE_NAMES.get(s) or SOURCE_NAMES.get(s.rsplit("/", 1)[0]) or {}
-        return known.get(lang) or known.get("en") or s
+        text = known.get(lang) or known.get("en") or s
+        return f"{text} {PAGE_WORD.get(lang, 'page')} {page}" if page else text
     names = list(dict.fromkeys(name(s) for s in sources))
     line = f"{SOURCE_WORD.get(lang, 'Source')}: {', '.join(names)}"
     return line + (f", {as_of[0]}." if as_of else ".")

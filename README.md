@@ -4,7 +4,7 @@ A voice assistant for farmers of the KrishiSathi cooperative. A farmer asks a qu
 
 This is my submission for the Hiyaku Systems intern hackathon (5–8 Dec 2026).
 
-**Status (Sat 5 Dec, night):** you can tap the mic, ask in Hindi (or Marathi, Telugu, Tamil, English) about mandi prices, your orders, depot stock, cold storage, your KCC loan, your society account, an insurance claim, the weather, whether it's safe to spray, or how much of a product to use, and hear the answer with its source. The safety checks run before and after the LLM, and banned or restricted chemicals go to an expert as a ticket. Not built yet: the crop health and schemes agents (those questions go to an expert for now), document search, photos, the eval runner, CI and Terraform.
+**Status (Sun 6 Dec):** you can tap the mic, ask in Hindi (or Marathi, Telugu, Tamil, English) about mandi prices, your orders, depot stock, cold storage, your KCC loan, your society account, an insurance claim, the weather, whether it's safe to spray, or how much of a product to use, and hear the answer with its source. Answers about rules (delivery times, booking, deductions, KCC interest, claims) now come from the cooperative's documents, found by search and cited by name and page. The safety checks run before and after the LLM, and banned or restricted chemicals go to an expert as a ticket. Not built yet: the crop health and schemes agents (those questions go to an expert for now), photos, the eval runner and Terraform.
 
 ## Running it
 
@@ -15,6 +15,8 @@ cp .env.example .env      # then put your Sarvam key in .env
 docker compose up --build
 ```
 
+The first start takes a few minutes longer: it downloads the embedding model (about 2.3 GB, kept in a Docker volume) and reads and OCRs the documents. Later starts skip documents that haven't changed.
+
 Then open http://localhost:8080 and log in with a farmer ID like `F0001` or a staff ID like `S001`. The demo PIN is in `.env` (`DEMO_PIN`).
 
 Tap the mic and ask, for example, *"इंदौर मंडी में आज सोयाबीन का भाव क्या है?"*, or type the question.
@@ -22,6 +24,8 @@ Tap the mic and ask, for example, *"इंदौर मंडी में आ�
 What starts:
 - `postgres`: the database
 - `loader`: runs once. It loads the CSVs, records the data problems, then stops
+- `knowledge-ingest`: runs once. It reads the 12 documents (OCR where needed), cuts them into sections and stores them with their embeddings, then stops
+- `knowledge`: document search
 - `data-api`: typed queries, and the live price feed check
 - `safety`: the rule checks before and after the LLM
 - `orchestrator`: picks the agents, runs them, checks the answer
@@ -90,7 +94,7 @@ I don't want the LLM to be the thing that knows facts or decides what's safe. It
                             └───────────────────────┘      └───────┘
 ```
 
-Everything runs in Docker and starts with one `docker compose up`. A one-off `loader` container checks and loads the CSVs, reads and OCRs the documents, and puts them in the vector store before the other services start.
+Everything runs in Docker and starts with one `docker compose up`. A one-off `loader` container checks and loads the CSVs, and a one-off `knowledge-ingest` container reads and OCRs the documents and puts them in the vector store, before the other services start.
 
 #### Why these services
 
@@ -190,7 +194,9 @@ English, Hindi, Marathi, Telugu and Tamil, plus mixed Hindi-English ("Soybean ka
 
 ### Documents and versions
 
-Each document is split by its own section headings, so answers can cite e.g. *soybean_guide_hi.pdf, section 3 (Rust)*.
+Each document is split by its own section headings, so a dose stays next to the pest it's for, and answers cite the document and page, e.g. *soybean guide, page 2*.
+
+Search returns only sections close to the best match, and the agent reads exactly what gets cited, so an answer can't use a section that isn't in its source line. The cut-offs come from a fixed list of 22 questions, most of them eval questions in Hindi, Marathi, Tamil and Telugu (`services/knowledge/tests/search_queries.py`). Of the 18 that have one right document, 17 put it first. The miss is the tank-mixing question, which the safety rules refuse before any search. Off-topic questions score well below the weakest right answer, so they find nothing.
 
 The manifest and `schemes.csv` say which version is current. The 2025 drip circular is marked superseded and only comes up when someone explicitly asks about the old rules.
 

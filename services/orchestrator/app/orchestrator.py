@@ -77,8 +77,9 @@ def fallback_text(facts: list, lang: str) -> str:
     """Used only if the LLM's answer fails the checks twice: the facts, plainly."""
     head = {"hi": "मुझे यह जानकारी मिली:", "mr": "मला ही माहिती मिळाली:", "te": "నాకు దొరికిన సమాచారం:",
             "ta": "எனக்குக் கிடைத்த தகவல்:"}.get(lang, "Here is what I found:")
-    parts = [f"{f['name'].replace('_', ' ')} {f['value']}" for f in facts[:8]]
-    return head + " " + "; ".join(parts) + "."
+    # document names aren't facts to read out; the source line names them
+    parts = [f"{f['name'].replace('_', ' ')} {f['value']}" for f in facts if f["name"] != "document"][:8]
+    return head + " " + "; ".join(parts) + "." if parts else ""
 
 
 async def answer(question: str, lang: str, user: dict, token: str, say) -> dict:
@@ -139,7 +140,13 @@ async def answer(question: str, lang: str, user: dict, token: str, say) -> dict:
         log.info("answer rejected (%s), attempt %d", problems, attempt + 1)
         feedback = ("Your last answer was rejected: " + "; ".join(problems) +
                     ". Answer again using only numbers from the tool results, with no promises.")
-    out.update(text=fallback_text(out["facts"], lang), decision="fallback_from_facts", problems=problems)
+    text = fallback_text(out["facts"], lang)
+    if text:
+        out.update(text=text, decision="fallback_from_facts", problems=problems)
+    else:
+        # the answer came only from documents and didn't pass the checks: an expert answers instead
+        out.update(text=say("escalated", lang), decision="escalated_after_checks", problems=problems)
+        out["ticket"] = await raise_ticket(question, lang, plan["agents"][0], "answer_failed_checks", user, token)
     return finish(out, usage, t0, say)
 
 
