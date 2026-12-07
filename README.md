@@ -88,16 +88,17 @@ I don't want the LLM to be the thing that knows facts or decides what's safe. It
                   │  composer: facts → short answer in farmer's    │
                   │            language                            │
                   └───┬────────────┬─────────────┬─────────────────┘
-               ┌──────▼────┐ ┌─────▼──────┐ ┌────▼──────┐  ┌───────┐
-               │  safety   │ │  data-api  │ │ knowledge │  │ feeds │
-               │ checks    │ │ typed SQL, │ │ OCR, docs │  │ mock  │
-               │ before &  │ │ row-level  │ │ search    │  │ APIs  │
-               │ after LLM │ │ security,  │ │ (vectors) │  │       │
-               │ (no LLM)  │ │ tickets    │ │           │  │       │
-               └───────────┘ └─────┬──────┘ └────┬──────┘  └───┬───┘
-                            ┌──────▼─────────────▼──┐      ┌────▼──┐
-                            │ Postgres 16 + pgvector│      │ Redis │
-                            └───────────────────────┘      └───────┘
+               ┌──────▼────┐ ┌─────▼──────┐ ┌────▼──────┐
+               │  safety   │ │  data-api  │ │ knowledge │
+               │ checks    │ │ typed SQL, │ │ OCR, docs │
+               │ before &  │ │ row-level  │ │ search    │
+               │ after LLM │ │ security,  │ │ (vectors) │
+               │ (no LLM)  │ │ feed files,│ │           │
+               │           │ │ tickets    │ │           │
+               └───────────┘ └─────┬──────┘ └────┬──────┘
+                            ┌──────▼─────────────▼──┐
+                            │ Postgres 16 + pgvector│
+                            └───────────────────────┘
 ```
 
 Everything runs in Docker and starts with one `docker compose up`. A one-off `loader` container checks and loads the CSVs, and a one-off `knowledge-ingest` container reads and OCRs the documents and puts them in the vector store, before the other services start.
@@ -110,9 +111,9 @@ Everything runs in Docker and starts with one `docker compose up`. A one-off `lo
 | speech | speech to text, text to speech, the photo check (quality, then a description from the vision model) | everything that turns a recording or a photo into text, so those providers can be swapped without touching the agents |
 | orchestrator | the orchestrator agent, the 7 domain agents, the composer | the agents live together as Python modules, so they talk cheaply and are easy to change |
 | safety | rule checks before and after the LLM | has to be testable with no model at all; a failing safety test fails the build |
-| data-api | read-only, typed queries over Postgres, plus expert tickets | this is the privacy boundary |
+| data-api | read-only, typed queries over Postgres, the price and weather feeds, plus expert tickets | this is the privacy boundary |
 | knowledge | document reading, OCR, chunking, embeddings, search | heavy dependencies (Tesseract, embedding model) stay out of everything else |
-| feeds | serves the weather and price files the way a real API would, with a cache and a freshness check | the brief asks for a connector |
+My first plan had a separate feeds service (serving the price and weather files like a real API, with a Redis cache). I left it out: the data-api reads the feed files directly, checks the price feed's date and compares it with the table, and at this size there's nothing worth caching. A real price or weather API would plug in at that same spot.
 
 I thought about making each agent its own service. I decided against it: it would add network hops for no real gain, and keeping them as modules makes them much easier to change live.
 
