@@ -5,9 +5,11 @@
 - POST /voice        recorded question -> transcript, answer, audio
 - POST /photo        crop photo (+ optional words) -> answer, or "please retake"
 - GET  /api/...      forwarded to data-api with the caller's token
+- POST /api/tickets/{id}/answer   an expert's reply, forwarded to data-api
 - GET  /             the web page
 Internal routes on other services are never forwarded.
 """
+import base64
 import logging
 import os
 import re
@@ -17,7 +19,7 @@ from pathlib import Path
 import httpx
 import jwt
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 DATA_API = os.environ.get("DATA_API_URL", "http://data-api:8000")
@@ -81,6 +83,20 @@ async def forward(path: str, request: Request):
         headers["authorization"] = auth
     r = await client.get(f"/{path}", params=request.query_params, headers=headers)
     log.info(mask(f"GET /{path} -> {r.status_code}"))
+    if r.headers.get("content-type", "").startswith("image/"):          # a ticket's photo
+        return Response(r.content, media_type=r.headers["content-type"], status_code=r.status_code,
+                        headers={"cache-control": "private, max-age=3600"})
+    return JSONResponse(r.json(), status_code=r.status_code)
+
+
+class Reply(BaseModel):
+    answer: str
+
+
+@app.post("/api/tickets/{tid}/answer")
+async def answer_ticket(tid: str, body: Reply, request: Request):
+    r = await client.post(f"/tickets/{tid}/answer", json=body.model_dump(), headers=auth_header(request))
+    log.info("answer %s -> %s", tid, r.status_code)
     return JSONResponse(r.json(), status_code=r.status_code)
 
 
@@ -149,7 +165,16 @@ async def photo(request: Request, file: UploadFile = File(...), text: str = Form
         raise HTTPException(r.status_code, r.json().get("detail", "couldn't read that photo"))
     if r.status_code != 200:
         raise HTTPException(502, "couldn't check the photo, please try again")
-    answer = await ask_orchestrator(text, lang, headers, photo=r.json())
+    check = r.json()
+    small = check.pop("jpeg_b64", None)
+    answer = await ask_orchestrator(text, lang, headers, photo=check)
+    if answer.get("ticket") and small:
+        # the expert should see what the farmer saw; the answer stands even if this fails
+        try:
+            (await client.post(f"/tickets/{answer['ticket']}/photo", content=base64.b64decode(small),
+                               headers={**headers, "content-type": "image/jpeg"})).raise_for_status()
+        except httpx.HTTPError as e:
+            log.warning("couldn't keep the photo for %s: %s", answer["ticket"], e)
     if speak_answer:
         await speak(answer)
     return answer

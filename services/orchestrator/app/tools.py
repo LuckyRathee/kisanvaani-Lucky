@@ -11,6 +11,8 @@ from datetime import date, timedelta
 
 import httpx
 
+from app import photo
+
 DATA_API = os.environ.get("DATA_API_URL", "http://data-api:8000")
 SAFETY = os.environ.get("SAFETY_URL", "http://safety:8000")
 KNOWLEDGE = os.environ.get("KNOWLEDGE_URL", "http://knowledge:8000")
@@ -196,9 +198,11 @@ async def run(name: str, args: dict, user: dict, token: str, farmer_in_question:
 
 
 async def raise_ticket(question: str, lang: str, domain: str, reason: str, user: dict, token: str) -> str | None:
-    """Sends the question to an expert. Only farmers raise tickets."""
+    """Sends the question to an expert. Only farmers raise tickets. What a
+    photo showed goes in details, for the expert, not in the farmer's words."""
     if user["role"] != "farmer":
         return None
+    words, details = photo.split(question)
     r = await client.post("/tickets", headers={"authorization": f"Bearer {token}"},
-                          json={"question": question, "language": lang, "domain": domain, "reason": reason})
+                          json={"question": words, "details": details, "language": lang, "domain": domain, "reason": reason})
     return r.json().get("ticket_id") if r.status_code == 200 else None

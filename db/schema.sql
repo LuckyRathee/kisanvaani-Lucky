@@ -263,6 +263,17 @@ CREATE TABLE IF NOT EXISTS tickets (
   created_at      timestamptz NOT NULL DEFAULT now()
 );
 CREATE SEQUENCE IF NOT EXISTS ticket_seq;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS answered_at timestamptz;   -- added after the first tickets existed
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS details text;              -- for the expert, e.g. what a photo showed
+
+-- The photo a farmer sent with a question that went to an expert. A small
+-- JPEG copy (no EXIF, so no location), on its own table so listing tickets
+-- doesn't carry images around.
+CREATE TABLE IF NOT EXISTS ticket_photos (
+  ticket_id  text PRIMARY KEY REFERENCES tickets(ticket_id),
+  jpeg       bytea NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
 
 CREATE TABLE data_issues (
   id         serial PRIMARY KEY,
@@ -314,7 +325,10 @@ END $$;
 
 GRANT USAGE ON SCHEMA public TO kv_app;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO kv_app;
-GRANT INSERT, UPDATE ON tickets TO kv_app;
+-- Tickets: the app can add them, and change only the answer and status.
+REVOKE UPDATE ON tickets FROM kv_app;
+GRANT INSERT ON tickets, ticket_photos TO kv_app;
+GRANT UPDATE (status, answer, answered_at) ON tickets TO kv_app;
 GRANT USAGE ON SEQUENCE ticket_seq TO kv_app;
 REVOKE SELECT ON data_issues FROM kv_app;      -- read through admin_data_issues() below
 
@@ -324,6 +338,7 @@ REVOKE SELECT ON data_issues FROM kv_app;      -- read through admin_data_issues
 ALTER TABLE farmers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE staff ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tickets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ticket_photos ENABLE ROW LEVEL SECURITY;
 
 -- Which farmers the current user may see at all. SECURITY DEFINER so it can
 -- read farmers/tickets without tripping over their own policies.
@@ -376,6 +391,16 @@ CREATE POLICY tickets_insert ON tickets FOR INSERT WITH CHECK (
 DROP POLICY IF EXISTS tickets_answer ON tickets;
 CREATE POLICY tickets_answer ON tickets FOR UPDATE USING (
   app_role() = 'expert' AND assigned_expert = app_user());
+
+-- A ticket's photo: seen by whoever can see the ticket (the tickets policy
+-- applies inside this check), added only by the farmer who raised it.
+DROP POLICY IF EXISTS ticket_photos_read ON ticket_photos;
+CREATE POLICY ticket_photos_read ON ticket_photos FOR SELECT USING (
+  EXISTS (SELECT 1 FROM tickets t WHERE t.ticket_id = ticket_photos.ticket_id));
+DROP POLICY IF EXISTS ticket_photos_insert ON ticket_photos;
+CREATE POLICY ticket_photos_insert ON ticket_photos FOR INSERT WITH CHECK (
+  app_role() = 'farmer' AND EXISTS (
+    SELECT 1 FROM tickets t WHERE t.ticket_id = ticket_photos.ticket_id AND t.farmer_id = app_user()));
 
 -- Login lookup. The gateway needs to know a user's role before it can set
 -- app.role, so this one function is allowed to look past row-level security.

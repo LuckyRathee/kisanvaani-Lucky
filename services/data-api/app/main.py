@@ -12,7 +12,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import jwt
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from app import subsidy
@@ -530,7 +530,8 @@ def reference(name: str):
 # expert tickets
 # ---------------------------------------------------------------------------
 class NewTicket(BaseModel):
-    question: str
+    question: str = ""               # the farmer's words; empty for a photo sent on its own
+    details: str | None = None       # for the expert only, e.g. what the photo seemed to show
     language: str | None = None
     domain: str
     reason: str
@@ -544,18 +545,84 @@ def create_ticket(t: NewTicket, user=Depends(need_login)):
         cur.execute("SELECT pick_expert(%s, %s) AS expert", (t.domain, t.language))
         expert = cur.fetchone()["expert"]
         cur.execute(
-            "INSERT INTO tickets (ticket_id, farmer_id, question, language, domain, reason, assigned_expert) "
-            "VALUES ('T-' || lpad(nextval('ticket_seq')::text, 4, '0'), %s, %s, %s, %s, %s, %s) RETURNING ticket_id",
-            (user["id"], t.question, t.language, t.domain, t.reason, expert))
+            "INSERT INTO tickets (ticket_id, farmer_id, question, details, language, domain, reason, assigned_expert) "
+            "VALUES ('T-' || lpad(nextval('ticket_seq')::text, 4, '0'), %s, %s, %s, %s, %s, %s, %s) RETURNING ticket_id",
+            (user["id"], t.question, t.details, t.language, t.domain, t.reason, expert))
         tid = cur.fetchone()["ticket_id"]
     return {"ticket_id": tid, "assigned_domain": t.domain}
 
 
 @app.get("/tickets")
 def list_tickets(user=Depends(need_login)):
+    """The tickets this user may see (row-level security decides): a farmer's
+    own, an officer's district, the ones assigned to an expert. Open first.
+    The farmer's name and village come only while the farmer row is visible
+    (for an expert, while the ticket is open); never the phone number."""
     with as_user(user) as cur:
-        cur.execute("SELECT * FROM tickets ORDER BY created_at DESC")
-        return [row(r) for r in cur.fetchall()]
+        cur.execute(
+            "SELECT t.ticket_id, t.farmer_id, t.question, t.details, t.language, t.domain, t.reason, t.status, "
+            "       t.assigned_expert, t.answer, t.created_at, t.answered_at, "
+            "       f.name AS farmer_name, f.village, f.district, f.crops, "
+            "       EXISTS (SELECT 1 FROM ticket_photos p WHERE p.ticket_id = t.ticket_id) AS has_photo "
+            "FROM tickets t LEFT JOIN farmers f ON f.farmer_id = t.farmer_id "
+            "ORDER BY (t.status = 'open') DESC, t.created_at DESC")
+        rows = [row(r) for r in cur.fetchall()]
+    if user["role"] == "farmer":
+        for r in rows:
+            r.pop("details")      # the model's notes are for the expert
+    return rows
+
+
+MAX_PHOTO_BYTES = 2_000_000      # the speech service sends a 1024 px copy, well under this
+
+
+@app.post("/tickets/{tid}/photo")
+async def add_ticket_photo(tid: str, request: Request, user=Depends(need_login)):
+    """The farmer's photo for a ticket they raised. Only a JPEG (the speech
+    service's re-encoded copy); the database checks it's their ticket."""
+    if user["role"] != "farmer":
+        raise HTTPException(403, "only the farmer who raised the ticket can add its photo")
+    data = await request.body()
+    if not data.startswith(b"\xff\xd8") or len(data) > MAX_PHOTO_BYTES:
+        raise HTTPException(400, "expected a JPEG under 2 MB")
+    with as_user(user) as cur:
+        cur.execute("SELECT 1 FROM tickets WHERE ticket_id = %s", (tid,))
+        if not cur.fetchone():
+            raise HTTPException(404, "no such ticket")
+        cur.execute("INSERT INTO ticket_photos (ticket_id, jpeg) VALUES (%s, %s) ON CONFLICT DO NOTHING", (tid, data))
+    return {"ticket_id": tid, "photo": True}
+
+
+@app.get("/tickets/{tid}/photo")
+def ticket_photo(tid: str, user=Depends(need_login)):
+    with as_user(user) as cur:
+        cur.execute("SELECT jpeg FROM ticket_photos WHERE ticket_id = %s", (tid,))
+        r = cur.fetchone()
+    if not r:
+        raise HTTPException(404, "no photo")
+    return Response(bytes(r["jpeg"]), media_type="image/jpeg", headers={"cache-control": "private, max-age=3600"})
+
+
+class Reply(BaseModel):
+    answer: str
+
+
+@app.post("/tickets/{tid}/answer")
+def answer_ticket(tid: str, body: Reply, user=Depends(need_login)):
+    """An expert answers a ticket assigned to them. Once only: an answered
+    ticket can't be changed from here."""
+    if user["role"] != "expert":
+        raise HTTPException(403, "only the assigned expert can answer")
+    text = body.answer.strip()
+    if not text or len(text) > 2000:
+        raise HTTPException(400, "the answer must be 1 to 2000 characters")
+    with as_user(user) as cur:
+        cur.execute("UPDATE tickets SET answer = %s, status = 'answered', answered_at = now() "
+                    "WHERE ticket_id = %s AND status = 'open' RETURNING ticket_id, status, answered_at", (text, tid))
+        r = cur.fetchone()
+    if not r:
+        raise HTTPException(404, "no open ticket with that number is assigned to you")
+    return row(r)
 
 
 @app.get("/admin/data-issues")

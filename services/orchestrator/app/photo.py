@@ -39,7 +39,20 @@ def decide(check: dict) -> tuple[str, dict]:
     return ("answer" if sure else "expert"), finding
 
 
+NOTE_START = "(Photo of my "
+
+
 def note(finding: dict) -> str:
-    return (f"(Photo of my {finding['crop']} {finding['part']}: {finding['symptoms']}. "
+    return (f"{NOTE_START}{finding['crop']} {finding['part']}: {finding['symptoms']}. "
             f"A model looking at the photo thinks it may be {finding['looks_like']}; "
             "check this against the crop guide's symptoms.)")
+
+
+def split(text: str) -> tuple[str, str | None]:
+    """A question with a photo note -> (the farmer's own words, the note).
+    The farmer sees their words on their ticket; the expert sees both."""
+    i = text.find(NOTE_START)
+    if i < 0:
+        return text, None
+    words = text[:i].strip()
+    return ("" if words == DEFAULT_QUESTION else words), text[i:].strip()

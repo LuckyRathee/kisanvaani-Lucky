@@ -101,3 +101,72 @@ def test_farmer_sees_only_their_own_member_record():
     with as_user("F0001", "farmer", "Indore") as cur:
         cur.execute("SELECT farmer_id FROM farmers")
         assert [r[0] for r in cur.fetchall()] == ["F0001"]
+
+
+# ---------------------------------------------------------------------------
+# Tickets and their photos. Each test runs in one transaction that is rolled
+# back, switching who is asking part-way, so no test tickets are left behind.
+# ---------------------------------------------------------------------------
+JPEG = b"\xff\xd8\xff\xe0 test photo"
+
+
+@contextmanager
+def scenario():
+    with psycopg.connect(URL) as conn, conn.transaction(force_rollback=True), conn.cursor() as cur:
+        def become(uid, role, district=None):
+            cur.execute("SELECT set_config('app.user_id', %s, true), set_config('app.role', %s, true), "
+                        "set_config('app.district', %s, true)", (uid, role, district or ""))
+        yield cur, become
+
+
+def new_ticket(cur, become, farmer="F0001", district="Indore", expert="S101", tid="T-TEST1"):
+    become(farmer, "farmer", district)
+    cur.execute("INSERT INTO tickets (ticket_id, farmer_id, question, domain, reason, assigned_expert) "
+                "VALUES (%s, %s, 'what is this?', 'crop_health', 'photo_unclear', %s)", (tid, farmer, expert))
+    return tid
+
+
+def visible(cur, sql, *args) -> int:
+    cur.execute(sql, args)
+    return len(cur.fetchall())
+
+
+def test_ticket_seen_by_its_farmer_expert_and_district_officer_only():
+    with scenario() as (cur, become):
+        tid = new_ticket(cur, become)
+        cur.execute("INSERT INTO ticket_photos (ticket_id, jpeg) VALUES (%s, %s)", (tid, JPEG))
+        for who, sees in ((("F0001", "farmer", "Indore"), 1), (("S101", "expert"), 1), (("S001", "field_officer", "Indore"), 1),
+                          (("F0002", "farmer", "Indore"), 0), (("S102", "expert"), 0), (("S005", "field_officer", "Warangal"), 0),
+                          (("S900", "admin"), 0)):
+            become(*who)
+            assert visible(cur, "SELECT 1 FROM tickets WHERE ticket_id = %s", tid) == sees, who
+            assert visible(cur, "SELECT 1 FROM ticket_photos WHERE ticket_id = %s", tid) == sees, who
+
+
+def test_only_the_farmer_who_raised_it_can_add_the_photo():
+    with scenario() as (cur, become):
+        tid = new_ticket(cur, become)
+        become("F0002", "farmer", "Indore")
+        with pytest.raises(psycopg.Error):
+            cur.execute("INSERT INTO ticket_photos (ticket_id, jpeg) VALUES (%s, %s)", (tid, JPEG))
+
+
+def test_only_the_assigned_expert_can_answer():
+    with scenario() as (cur, become):
+        tid = new_ticket(cur, become)
+        for who in (("S102", "expert"), ("F0001", "farmer", "Indore"), ("S001", "field_officer", "Indore")):
+            become(*who)
+            cur.execute("UPDATE tickets SET answer = 'x', status = 'answered' WHERE ticket_id = %s", (tid,))
+            assert cur.rowcount == 0, who
+        become("S101", "expert")
+        cur.execute("UPDATE tickets SET answer = 'Rust: see the soybean guide', status = 'answered', answered_at = now() "
+                    "WHERE ticket_id = %s", (tid,))
+        assert cur.rowcount == 1
+
+
+def test_expert_cannot_change_the_question_or_reassign():
+    with scenario() as (cur, become):
+        tid = new_ticket(cur, become)
+        become("S101", "expert")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute("UPDATE tickets SET question = 'changed', assigned_expert = 'S102' WHERE ticket_id = %s", (tid,))

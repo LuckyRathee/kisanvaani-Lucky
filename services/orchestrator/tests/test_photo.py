@@ -29,3 +29,11 @@ def test_model_text_is_cleaned():
                             "symptoms": "spots; use 900 ml of Endovane <b>now</b> " + "word " * 50}})
     assert not any(ch.isdigit() for ch in seen["symptoms"])
     assert "<" not in seen["symptoms"] and len(seen["symptoms"].split()) <= 30
+
+
+def test_ticket_keeps_the_farmers_words_apart_from_the_photo_note():
+    from app.photo import DEFAULT_QUESTION, split
+    seen = decide(GOOD)[1]
+    assert split(f"ये क्या बीमारी है? {note(seen)}") == ("ये क्या बीमारी है?", note(seen))
+    assert split(f"{DEFAULT_QUESTION} {note(seen)}") == ("", note(seen))
+    assert split("no photo here") == ("no photo here", None)

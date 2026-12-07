@@ -2,12 +2,13 @@
 
 - POST /stt  (multipart: file)       -> {transcript, lang}
 - POST /tts  {text, lang}            -> {audio_b64, format}
-- POST /photo (multipart: file)      -> {ok, problem} or {ok, finding, usage}
+- POST /photo (multipart: file)      -> {ok, problem} or {ok, finding, usage, jpeg_b64}
 
 Everything that turns what the farmer gives us (a recording, a photo) into
 text, kept as its own service so the providers can be swapped without
 touching the agents.
 """
+import base64
 import json
 import logging
 import os
@@ -108,12 +109,14 @@ async def check_photo(file: UploadFile = File(...)):
     log.info("photo %dx%d %s -> %s", img.width, img.height, stats, bad or "ok")
     if bad:
         return {"ok": False, "problem": bad, "stats": stats}
+    small = photo.for_model(img)
     try:
-        finding, usage = await photo.describe(client, photo.for_model(img))
+        finding, usage = await photo.describe(client, small)
     except (httpx.HTTPError, ValueError, KeyError) as e:
         # the model couldn't look at it: an expert will, so say we're not sure
         log.warning("photo model failed: %s", e)
         finding, usage = {"is_crop_photo": True, "crop": "unknown", "part": "other", "symptoms": "",
                           "looks_like": "unclear", "confidence": "low", "error": True}, {}
     log.info("photo finding: %s", finding)
-    return {"ok": True, "finding": finding, "stats": stats, "usage": usage}
+    # the small copy goes back too, so an expert can see it if the question goes to one
+    return {"ok": True, "finding": finding, "stats": stats, "usage": usage, "jpeg_b64": base64.b64encode(small).decode()}
