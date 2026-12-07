@@ -1,0 +1,88 @@
+#!/bin/bash
+# First boot: install Docker, fetch the app, write its .env from Parameter
+# Store, put Caddy in front, and start it all with a systemd unit so it comes
+# back after a reboot. The log is in /var/log/kisanvaani-setup.log.
+set -euo pipefail
+exec > /var/log/kisanvaani-setup.log 2>&1
+
+apt-get update
+apt-get install -y docker.io docker-compose-v2 git
+snap install aws-cli --classic
+
+# some room for the image builds and the model loading at start-up
+fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+echo '/swapfile none swap sw 0 0' >> /etc/fstab
+
+git clone ${repo_url} /opt/kisanvaani
+cd /opt/kisanvaani
+git checkout ${git_ref}
+
+param() {
+  aws ssm get-parameter --region ${region} --with-decryption --name "$1" --query Parameter.Value --output text
+}
+
+# read each one on its own line, so a missing parameter stops the setup
+# here instead of leaving an empty value in .env
+sarvam=$(param ${sarvam_key_parameter})
+pg=$(param /kisanvaani/postgres_password)
+app_db=$(param /kisanvaani/app_db_password)
+jwt=$(param /kisanvaani/jwt_secret)
+pin=$(param /kisanvaani/demo_pin)
+
+umask 077
+cat > .env <<ENV
+SARVAM_API_KEY=$sarvam
+POSTGRES_PASSWORD=$pg
+APP_DB_PASSWORD=$app_db
+JWT_SECRET=$jwt
+DEMO_PIN=$pin
+ENV
+grep '^APP_NOW=' .env.example >> .env
+umask 022
+
+# Caddy gets a certificate for the domain by itself (or serves plain HTTP on
+# port 80 when there's no domain). Compose picks up the override file.
+cat > Caddyfile <<CADDY
+${site} {
+  encode gzip
+  reverse_proxy gateway:8000
+}
+CADDY
+
+cat > docker-compose.override.yml <<'YAML'
+services:
+  caddy:
+    image: caddy:2.8
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - gateway
+volumes:
+  caddy_data:
+YAML
+
+cat > /etc/systemd/system/kisanvaani.service <<'UNIT'
+[Unit]
+Description=KisanVaani (docker compose)
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/kisanvaani
+ExecStart=/usr/bin/docker compose up -d --build
+ExecStop=/usr/bin/docker compose stop
+TimeoutStartSec=1800
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now kisanvaani.service

@@ -83,6 +83,18 @@ jobs:
       - uses: actions/checkout@v4
       - run: pipx run ruff check services eval --select E9,F
 
+  terraform:
+    name: Terraform checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+      - run: terraform fmt -check -recursive infra/terraform
+      - run: terraform -chdir=infra/terraform/aws init -backend=false -input=false
+      - run: terraform -chdir=infra/terraform/aws validate
+
   build:
     name: Docker build
     runs-on: ubuntu-latest

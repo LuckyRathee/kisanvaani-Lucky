@@ -4,7 +4,7 @@ A voice assistant for farmers of the KrishiSathi cooperative. A farmer asks a qu
 
 This is my submission for the Hiyaku Systems intern hackathon (5–8 Dec 2026).
 
-**Status (Mon 7 Dec):** you can tap the mic, ask in Hindi (or Marathi, Telugu, Tamil, English) about mandi prices, your orders, depot stock, cold storage, your KCC loan, your society account, an insurance claim, the weather, whether it's safe to spray, or how much of a product to use, and hear the answer with its source. Answers about rules (delivery times, booking, deductions, KCC interest, claims) now come from the cooperative's documents, found by search and cited by name and page. You can also describe a pest or disease in your own words ("gulabi sundi", "पत्तियों के नीचे भूरा पाउडर") and get the crop guide's steps and the approved product and dose, or ask how much drip subsidy you can get and where your application stands. A crop with no guide (turmeric) goes to an expert. The safety checks run before and after the LLM, and banned or restricted chemicals go to an expert as a ticket. The latest eval run passes 40 of the 54 questions under strict matching (36 in the first run, before fixing what it found), and all 51 testable ones get the right behaviour; [EVALUATION.md](EVALUATION.md) has the details and what still fails. You can also send a photo of a sick leaf with the camera button: a dark, washed-out or blurry one is sent back with what to change, a clear one is described by a vision model and matched against the crop guide, and one it isn't sure about goes to an expert. Questions that go to an expert show up on the expert's screen, with the photo if there was one; the expert replies there, and the farmer sees the reply under "Sent to experts". Field officers see their district's tickets. Not built yet: Terraform.
+**Status (Mon 7 Dec):** you can tap the mic, ask in Hindi (or Marathi, Telugu, Tamil, English) about mandi prices, your orders, depot stock, cold storage, your KCC loan, your society account, an insurance claim, the weather, whether it's safe to spray, or how much of a product to use, and hear the answer with its source. Answers about rules (delivery times, booking, deductions, KCC interest, claims) now come from the cooperative's documents, found by search and cited by name and page. You can also describe a pest or disease in your own words ("gulabi sundi", "पत्तियों के नीचे भूरा पाउडर") and get the crop guide's steps and the approved product and dose, or ask how much drip subsidy you can get and where your application stands. A crop with no guide (turmeric) goes to an expert. The safety checks run before and after the LLM, and banned or restricted chemicals go to an expert as a ticket. The latest eval run passes 40 of the 54 questions under strict matching (36 in the first run, before fixing what it found), and all 51 testable ones get the right behaviour; [EVALUATION.md](EVALUATION.md) has the details and what still fails. You can also send a photo of a sick leaf with the camera button: a dark, washed-out or blurry one is sent back with what to change, a clear one is described by a vision model and matched against the crop guide, and one it isn't sure about goes to an expert. Questions that go to an expert show up on the expert's screen, with the photo if there was one; the expert replies there, and the farmer sees the reply under "Sent to experts". Field officers see their district's tickets. The Terraform for running it on one VM in Mumbai is written and checked in CI, but I haven't deployed it.
 
 ## Running it
 
@@ -224,13 +224,53 @@ Measured over the latest eval run (51 questions), at Sarvam's pay-as-you-go pric
 | Text to speech | 286 characters per answer (₹2 per 1000) | ₹0.57 |
 | **Voice question with a spoken answer** | | **about ₹0.65** |
 
-A typed question with a text-only answer costs about ₹0.05. Hosting comes on top; my rough figure is about ₹0.10 a question, to be firmed up with the Terraform setup. My first estimate was ₹0.95; the LLM turned out cheaper than I assumed, because most questions need two or three short calls. A photo adds one gemma4 call, about ₹0.02 (measured on the test images: around 400 tokens), and a bad photo stops there. Speech output is nearly 90% of the cost, which is one more reason to keep answers short. The real farmer's question will be longer than the eval's synthetic audio, but at ₹0.49 a minute that hardly moves the total. EVALUATION.md has the full table.
+A typed question with a text-only answer costs about ₹0.05. Hosting comes on top (next section). My first estimate was ₹0.95; the LLM turned out cheaper than I assumed, because most questions need two or three short calls. A photo adds one gemma4 call, about ₹0.02 (measured on the test images: around 400 tokens), and a bad photo stops there. Speech output is nearly 90% of the cost, which is one more reason to keep answers short. The real farmer's question will be longer than the eval's synthetic audio, but at ₹0.49 a minute that hardly moves the total. EVALUATION.md has the full table.
+
+### Hosting
+
+`infra/terraform/aws` runs the same `docker compose` on one VM in AWS Mumbai (ap-south-1), close to the farmers and to Sarvam:
+
+- a t3.large (2 vCPUs, 8 GB): the stack uses about 3 GB, almost all of it the bge-m3 search model, which leaves room for the Docker builds on first boot;
+- Caddy in front for HTTPS, which the mic needs (browsers only allow recording on a secure page);
+- only ports 80 and 443 open; a shell is through AWS Session Manager, so there's no SSH port or key;
+- the database passwords, token secret and demo PIN are generated and kept in Parameter Store. The Sarvam key is put there by hand, so it never goes into Terraform's state;
+- Postgres stays on the VM's encrypted disk, with daily snapshots kept for 7 days, since the tickets and photos exist only there.
+
+One VM is enough for a cooperative's pilot, and it's the same setup I run on my laptop, so there's nothing new to debug. The models run at Sarvam, and the only heavy work on the VM is turning each question into a search vector (0.3 to 0.9 seconds on my laptop). When it needs more, the database moves to RDS and the services to more machines; they already talk only over HTTP.
+
+What it costs, at AWS's on-demand prices for Mumbai (from AWS's price list, 7 Dec 2026) and ₹92.87 to the dollar:
+
+| Part | Price | A month |
+|---|---|---|
+| t3.large VM | $0.0896 an hour | $65.41 |
+| 40 GB disk (gp3) | $0.0912 per GB-month | $3.65 |
+| Fixed public address | $0.005 an hour | $3.65 |
+| **Total** | | **$72.71, about ₹6,750** |
+
+Snapshots and data sent out (mostly the spoken answers) come on top and are small at this size; I haven't priced them.
+
+| Questions a day | Hosting per question | Voice question, all in (with ₹0.65 from above) |
+|---|---|---|
+| 500 | ₹0.45 | about ₹1.10 |
+| 2,000 | ₹0.11 | about ₹0.76 |
+| 10,000 | ₹0.02 | about ₹0.67 |
+
+I haven't measured how many questions one VM can take; the 10,000 a day row assumes it keeps up, which the search time suggests but a load test would have to show. Steady use would also be cheaper on a one-year savings plan.
+
+To deploy (not done yet):
+
+```bash
+aws ssm put-parameter --region ap-south-1 --name /kisanvaani/sarvam_api_key --type SecureString --value "<your key>"
+cd infra/terraform/aws && terraform init && terraform apply -var domain=kisanvaani.example.in
+```
+
+Point the domain's A record at the `address` output. The first boot builds the Docker images and downloads the 2.3 GB model, so it takes a while; `/var/log/kisanvaani-setup.log` on the VM shows progress.
 
 ### Engineering plan
 
 - **One command:** `docker compose up --build`, after copying `.env.example` to `.env` and adding a Sarvam API key.
 - **CI (GitHub Actions):** lint, unit tests, the safety test suite (no network, model responses mocked), privacy tests against a real Postgres, Docker build, and Terraform checks. A failing safety test fails the build.
-- **Terraform:** a cloud-neutral app module on Kubernetes, plus small AWS and GCP examples. Not deployed.
+- **Terraform:** one VM in AWS Mumbai running the same compose file, described under Hosting. `terraform validate` runs in CI. Not deployed.
 - **Evaluation:** `eval/run_eval.py` logs in as each question's user and asks it; voice questions go through text-to-speech and back through the mic's own route. `eval/grade.py` grades each answer strictly (its tests run in CI), and `eval/report.py` writes the results by language and domain, plus separate safety and privacy tables, into EVALUATION.md.
 
 ### Order I'm building in
