@@ -3,6 +3,7 @@
 - POST /auth/login   farmer or staff ID + demo PIN -> signed token
 - POST /ask          typed question -> answer (and audio if speak=true)
 - POST /voice        recorded question -> transcript, answer, audio
+- POST /photo        crop photo (+ optional words) -> answer, or "please retake"
 - GET  /api/...      forwarded to data-api with the caller's token
 - GET  /             the web page
 Internal routes on other services are never forwarded.
@@ -96,8 +97,8 @@ def auth_header(request: Request) -> dict:
     return {"authorization": auth}
 
 
-async def ask_orchestrator(text: str, lang: str | None, headers: dict) -> dict:
-    r = await slow.post(f"{ORCHESTRATOR}/ask", json={"text": text, "lang": lang}, headers=headers)
+async def ask_orchestrator(text: str, lang: str | None, headers: dict, photo: dict | None = None) -> dict:
+    r = await slow.post(f"{ORCHESTRATOR}/ask", json={"text": text, "lang": lang, "photo": photo}, headers=headers)
     if r.status_code != 200:
         raise HTTPException(r.status_code, r.json().get("detail", "could not answer"))
     return r.json()
@@ -135,6 +136,22 @@ async def voice(request: Request, file: UploadFile = File(...), lang: str | None
     answer = await ask_orchestrator(heard["transcript"], lang or heard["lang"], headers)
     answer["transcript"] = heard["transcript"]
     await speak(answer)
+    return answer
+
+
+@app.post("/photo")
+async def photo(request: Request, file: UploadFile = File(...), text: str = Form(""), lang: str | None = Form(None),
+                speak_answer: bool = Form(True, alias="speak")):
+    headers = auth_header(request)
+    data = await file.read()
+    r = await slow.post(f"{SPEECH}/photo", files={"file": (file.filename or "photo.jpg", data, file.content_type or "image/jpeg")})
+    if r.status_code in (400, 413):
+        raise HTTPException(r.status_code, r.json().get("detail", "couldn't read that photo"))
+    if r.status_code != 200:
+        raise HTTPException(502, "couldn't check the photo, please try again")
+    answer = await ask_orchestrator(text, lang, headers, photo=r.json())
+    if speak_answer:
+        await speak(answer)
     return answer
 
 

@@ -179,6 +179,9 @@ AGENTS = {
               "approved product with the most allowed per acre, the litres of water per acre and the days to wait before harvest. "
               "Use only steps and numbers that are in the guide section for this pest: add nothing of your own. "
               "Speak to the farmer as 'you'. "
+              "If the question has a (Photo of ...) note, the model looking at the photo can be wrong: match what it saw against "
+              "the guide's symptoms, say it looks like that problem from the photo (not that it is certain), and if the "
+              "guide's symptoms don't match what it saw, call send_to_expert. "
               "If no guide section is about that crop, or no product is approved for that crop and pest, or the description "
               "doesn't make the problem clear, call send_to_expert and say an expert will reply, and give no product or dose. "
               "Only if the farmer asks about spraying on a particular day, use ask_weather_agent. Never give a ratio for mixing two products.",

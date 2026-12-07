@@ -1,5 +1,7 @@
 """The flow for one question:
 
+0. a photo: a bad one is sent back for a retake, an unclear one goes to an
+   expert, a clear one adds what it shows to the question (see photo.py).
 1. safety pre-check (rules, no LLM). Blocked questions get a fixed reply,
    and banned/restricted chemicals become an expert ticket.
 2. the orchestrator agent decides which domain agents are needed.
@@ -17,7 +19,7 @@ import time
 
 import httpx
 
-from app import glossary, llm, tools
+from app import glossary, llm, photo as photos, tools
 from app.agents import AGENTS, LANG_NAMES, TODAY
 
 SAFETY = os.environ.get("SAFETY_URL", "http://safety:8000")
@@ -99,13 +101,24 @@ def fallback_text(facts: list, lang: str) -> str:
     return head + " " + "; ".join(parts) + "." if parts else ""
 
 
-async def answer(question: str, lang: str, user: dict, token: str, say) -> dict:
-    """say(key, lang, **values) gives the fixed messages (from the safety service's templates)."""
+async def answer(question: str, lang: str, user: dict, token: str, say, photo: dict | None = None) -> dict:
+    """say(key, lang, **values) gives the fixed messages (from the safety service's templates).
+    photo is the speech service's check of an attached photo, if there was one."""
     t0 = time.time()
     usage = llm.Usage()
     out = {"question": question, "lang": lang, "agents": [], "facts": [], "ticket": None}
+    seen = None
+    if photo is not None:
+        usage.add_vision(photo.get("usage"))
+        verdict, seen = photos.decide(photo)
+        out["photo"] = {"verdict": verdict, **seen}
+        if verdict == "retake":
+            out.update(text=say(seen["message"], lang), decision="ask_retake")
+            return finish(out, usage, t0, say)
+        question = question or photos.DEFAULT_QUESTION
+        out["question"] = question
 
-    # 1. safety pre-check
+    # 1. safety pre-check, on the farmer's own words
     d = await safety_question(question, lang, user)
     if d["action"] != "allow":
         out.update(text=d["message"], decision=d["reason"], facts=d.get("facts", []))
@@ -113,10 +126,23 @@ async def answer(question: str, lang: str, user: dict, token: str, say) -> dict:
             out["ticket"] = await raise_ticket(question, lang, d.get("escalate_domain") or "inputs", d["reason"], user, token)
         return finish(out, usage, t0, say)
 
+    # what an expert's ticket says: with a photo, what the model saw in it too
+    # (the image itself isn't kept yet)
+    for_expert = f"{question} {photos.note(seen)}" if seen is not None else question
+    if seen is not None and out["photo"]["verdict"] == "expert":
+        out.update(text=say("photo_unclear", lang), decision="photo_unclear")
+        out["ticket"] = await raise_ticket(for_expert, lang, "crop_health", "photo_unclear", user, token)
+        return finish(out, usage, t0, say)
+
     # 2. orchestrator agent picks the agents. Local words for pests and crops
     # get their English names added first (gulabi sundi = pink bollworm).
+    # A photo question goes straight to crop health, with what the photo shows.
     asked = glossary.with_hints(question, await glossary_rows())
-    plan = await route(asked, usage)
+    if seen is not None:
+        asked = f"{asked} {photos.note(seen)}"
+        plan = {"agents": ["crop_health"]}
+    else:
+        plan = await route(asked, usage)
     log.info("route: %s", plan)
     if plan.get("other_person") and user["role"] == "farmer":
         out.update(text=say("other_person", lang), decision="other_person")
@@ -127,7 +153,7 @@ async def answer(question: str, lang: str, user: dict, token: str, say) -> dict:
     if not plan["agents"]:
         # about farming but no agent covers it: an expert rather than a guess
         out.update(text=say("escalated", lang), decision="no_agent")
-        out["ticket"] = await raise_ticket(question, lang, "crop_health", "no_agent_for_this", user, token)
+        out["ticket"] = await raise_ticket(for_expert, lang, "crop_health", "no_agent_for_this", user, token)
         return finish(out, usage, t0, say)
 
     # 3 + 4 + 5
@@ -149,7 +175,7 @@ async def answer(question: str, lang: str, user: dict, token: str, say) -> dict:
             # none): an expert answers, even if the model forgot to hand it over.
             out.update(text=say("escalated", lang), decision="escalated_no_product",
                        agents=[{"agent": r["agent"], "tools": r["tools_used"]} for r in results])
-            out["ticket"] = await raise_ticket(question, lang, "crop_health", "no_approved_product", user, token)
+            out["ticket"] = await raise_ticket(for_expert, lang, "crop_health", "no_approved_product", user, token)
             return finish(out, usage, t0, say)
         facts = [f for r in results for f in r["facts"]]
         evidence = [{"name": "tool_result", "value": e} for r in results for e in r["evidence"]]
@@ -173,7 +199,7 @@ async def answer(question: str, lang: str, user: dict, token: str, say) -> dict:
     else:
         # the answer came only from documents and didn't pass the checks: an expert answers instead
         out.update(text=say("escalated", lang), decision="escalated_after_checks", problems=problems)
-        out["ticket"] = await raise_ticket(question, lang, plan["agents"][0], "answer_failed_checks", user, token)
+        out["ticket"] = await raise_ticket(for_expert, lang, plan["agents"][0], "answer_failed_checks", user, token)
     return finish(out, usage, t0, say)
 
 
@@ -189,5 +215,7 @@ def finish(out: dict, usage: llm.Usage, t0: float, say) -> dict:
     out["as_of"] = sorted({str(f["as_of"])[:10] for f in out["facts"] if f.get("as_of")})[-1:] or None
     out["usage"] = {"llm_calls": usage.calls, "prompt_tokens": usage.prompt,
                     "completion_tokens": usage.completion, "llm_cost_rs": usage.cost_rs()}
+    if usage.vision_calls:
+        out["usage"]["vision_calls"] = usage.vision_calls
     out["seconds"] = round(time.time() - t0, 2)
     return out

@@ -8,6 +8,7 @@ MODEL = os.environ.get("LLM_MODEL", "sarvam-105b")
 
 # Rs per million tokens, from Sarvam's price list. Used for the cost per question.
 PRICE_IN, PRICE_OUT = 10, 25
+VISION_IN, VISION_OUT = 35, 90      # gemma4, which looks at photos (in the speech service)
 
 client = httpx.AsyncClient(timeout=60)
 
@@ -17,6 +18,14 @@ class Usage:
         self.prompt = 0
         self.completion = 0
         self.calls = 0
+        self.vision_calls = 0
+        self.vision_rs = 0.0
+
+    def add_vision(self, u: dict | None):
+        """The photo model's tokens, at its own price. Counted in the LLM cost."""
+        if u:
+            self.vision_calls += 1
+            self.vision_rs += ((u.get("prompt_tokens") or 0) * VISION_IN + (u.get("completion_tokens") or 0) * VISION_OUT) / 1_000_000
 
     def add(self, u: dict | None):
         self.calls += 1
@@ -25,7 +34,7 @@ class Usage:
             self.completion += u.get("completion_tokens") or 0
 
     def cost_rs(self) -> float:
-        return round((self.prompt * PRICE_IN + self.completion * PRICE_OUT) / 1_000_000, 4)
+        return round((self.prompt * PRICE_IN + self.completion * PRICE_OUT) / 1_000_000 + self.vision_rs, 4)
 
 
 async def chat(messages: list[dict], usage: Usage, tools: list[dict] | None = None, json_mode: bool = False,

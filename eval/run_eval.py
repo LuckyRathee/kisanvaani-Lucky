@@ -7,7 +7,11 @@
 - voice questions are turned into speech first (the speech service's own
   text to speech), then sent as audio to POST /voice, the same route the mic
   uses, so speech to text is part of what's tested;
-- photo questions are recorded as not built yet.
+- photo questions send the image to POST /photo, like the camera button,
+  with the words after the [photo: ...] tag. The tag itself is never sent: for
+  Q036 it describes the photo ("rust pustules"), which would give the answer
+  away. Q036 needs a real soybean rust photo saved as eval/photos/Q036.jpg;
+  without one it's recorded as not built.
 
 Each answer is written to eval/runs/<time>.jsonl as soon as it comes back,
 graded by grade.py. The PIN and login tokens are never written. The question
@@ -17,6 +21,7 @@ import base64
 import csv
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime
@@ -33,6 +38,7 @@ DATA = Path(os.environ.get("DATA_DIR", "/data"))
 HERE = Path(__file__).parent
 AUDIO = HERE / "results" / "audio"
 TTS_LANG = {"hi-en": "hi"}          # code-mixed Hinglish is read by the Hindi voice
+PHOTO_TAG = re.compile(r"^\[photo:\s*([^\]]+)\]\s*(.*)$", re.S)
 
 http = httpx.Client(timeout=180)
 _tokens: dict[str, str] = {}
@@ -67,18 +73,31 @@ def audio_seconds(audio: bytes) -> float | None:
         return None
 
 
+def photo_for(row: dict) -> tuple[Path | None, str]:
+    """(image path or None, the farmer's words without the tag)."""
+    m = PHOTO_TAG.match(row["question"])
+    tag, words = (m.group(1).strip(), m.group(2).strip()) if m else ("", row["question"])
+    path = DATA / tag if tag.startswith("images/") else HERE / "photos" / f"{row['qid']}.jpg"
+    return (path if path.exists() else None), words
+
+
 def ask(row: dict) -> dict:
     headers = {"authorization": f"Bearer {token(row['asked_as'])}"}
-    if row["input_mode"] == "photo":
-        return {"decision": "not_built", "text": "", "note": "photo check not built yet"}
     t0 = time.time()
-    if row["input_mode"] == "voice":
+    extra = {}
+    if row["input_mode"] == "photo":
+        path, words = photo_for(row)
+        if path is None:
+            return {"decision": "not_built", "text": "", "note": "no photo for this question yet"}
+        r = http.post(f"{GATEWAY}/photo", headers=headers, data={"text": words, "speak": "false"},
+                      files={"file": (path.name, path.read_bytes(), "image/jpeg")})
+        extra = {"photo_file": path.name}
+    elif row["input_mode"] == "voice":
         audio = question_audio(row)
         r = http.post(f"{GATEWAY}/voice", headers=headers, files={"file": (f"{row['qid']}.mp3", audio, "audio/mpeg")})
         extra = {"audio_seconds": audio_seconds(audio)}
     else:
         r = http.post(f"{GATEWAY}/ask", headers=headers, json={"text": row["question"], "speak": False})
-        extra = {}
     if r.status_code != 200:
         return {"error": f"HTTP {r.status_code}: {r.text[:200]}"}
     out = r.json()

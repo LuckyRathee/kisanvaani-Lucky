@@ -4,7 +4,7 @@ A voice assistant for farmers of the KrishiSathi cooperative. A farmer asks a qu
 
 This is my submission for the Hiyaku Systems intern hackathon (5–8 Dec 2026).
 
-**Status (Sun 6 Dec):** you can tap the mic, ask in Hindi (or Marathi, Telugu, Tamil, English) about mandi prices, your orders, depot stock, cold storage, your KCC loan, your society account, an insurance claim, the weather, whether it's safe to spray, or how much of a product to use, and hear the answer with its source. Answers about rules (delivery times, booking, deductions, KCC interest, claims) now come from the cooperative's documents, found by search and cited by name and page. You can also describe a pest or disease in your own words ("gulabi sundi", "पत्तियों के नीचे भूरा पाउडर") and get the crop guide's steps and the approved product and dose, or ask how much drip subsidy you can get and where your application stands. A crop with no guide (turmeric) goes to an expert. The safety checks run before and after the LLM, and banned or restricted chemicals go to an expert as a ticket. The latest eval run passes 40 of the 54 questions under strict matching (36 in the first run, before fixing what it found), and all 51 testable ones get the right behaviour; [EVALUATION.md](EVALUATION.md) has the details and what still fails. Not built yet: photos and Terraform.
+**Status (Mon 7 Dec):** you can tap the mic, ask in Hindi (or Marathi, Telugu, Tamil, English) about mandi prices, your orders, depot stock, cold storage, your KCC loan, your society account, an insurance claim, the weather, whether it's safe to spray, or how much of a product to use, and hear the answer with its source. Answers about rules (delivery times, booking, deductions, KCC interest, claims) now come from the cooperative's documents, found by search and cited by name and page. You can also describe a pest or disease in your own words ("gulabi sundi", "पत्तियों के नीचे भूरा पाउडर") and get the crop guide's steps and the approved product and dose, or ask how much drip subsidy you can get and where your application stands. A crop with no guide (turmeric) goes to an expert. The safety checks run before and after the LLM, and banned or restricted chemicals go to an expert as a ticket. The latest eval run passes 40 of the 54 questions under strict matching (36 in the first run, before fixing what it found), and all 51 testable ones get the right behaviour; [EVALUATION.md](EVALUATION.md) has the details and what still fails. You can also send a photo of a sick leaf with the camera button: a dark, washed-out or blurry one is sent back with what to change, a clear one is described by a vision model and matched against the crop guide, and one it isn't sure about goes to an expert. Not built yet: Terraform.
 
 ## Running it
 
@@ -107,7 +107,7 @@ Everything runs in Docker and starts with one `docker compose up`. A one-off `lo
 | Service | What it does | Why it's separate |
 |---|---|---|
 | gateway | login, roles, the web page | one public entry point |
-| speech | speech to text, text to speech, photo quality check | lets me swap speech providers without touching the agents |
+| speech | speech to text, text to speech, the photo check (quality, then a description from the vision model) | everything that turns a recording or a photo into text, so those providers can be swapped without touching the agents |
 | orchestrator | the orchestrator agent, the 7 domain agents, the composer | the agents live together as Python modules, so they talk cheaply and are easy to change |
 | safety | rule checks before and after the LLM | has to be testable with no model at all; a failing safety test fails the build |
 | data-api | read-only, typed queries over Postgres, plus expert tickets | this is the privacy boundary |
@@ -147,7 +147,7 @@ A question like *"लाल दवा सोयाबीन में कित�
 | schemes | drip subsidy and other schemes | subsidy calculator (my category and land, rates read from the current circular), my applications, document search |
 | weather | forecast, safe spraying window | forecast, spray window |
 | inputs | what to spray and how much, within the limits | chemical check, dose limit, guide search; asks weather before saying yes |
-| crop_health | pests and diseases, from symptoms or local names | guide search, dose limits, expert hand-off; asks weather before saying a day is fine. Photos come next |
+| crop_health | pests and diseases, from symptoms or local names | guide search, dose limits, expert hand-off; asks weather before saying a day is fine. With a photo, the vision model's description is added to the question and checked against the guide |
 
 ### Safety rules (enforced in code)
 
@@ -164,7 +164,8 @@ A question like *"लाल दवा सोयाबीन में कित�
 | "Book it for me" (cold storage) | Space and rate shown, but a booking can't be confirmed here; field officer |
 | Future prices or claim amounts | Past trend or current status only; no promises |
 | No document covers it (e.g. turmeric disease) | Sent to an expert rather than guessed |
-| Dark or blurry photo | Asked to retake it |
+| Dark, washed-out or blurry photo | Asked to retake it, with what to change (more light, hold the phone still); nothing about spraying |
+| Photo the vision model isn't sure about, or that isn't of a crop | Sent to an expert |
 | Off-topic | Polite decline |
 
 Three more checks on the answer itself: every record ID in it (claim, order, application) must be in the data; it can't read out a column name (`subsidy_rs`); and a dose must come with the product's label name in English letters, since that's what the farmer has to find at the depot. If the crop health agent finds no approved product for the crop and pest, the question goes to an expert even if the model didn't hand it over. Banned and restricted product names are blanked out of document text before an agent reads it: the cotton guide lists them as a warning, and an agent repeated the list.
@@ -191,7 +192,7 @@ This is enforced in three places: the gateway checks roles, Postgres row-level s
 | Text to speech | Sarvam `bulbul:v4-flash` | Natural voices in all five languages, ₹2 per 1,000 characters |
 | Embeddings | `BAAI/bge-m3`, run locally | Strong across languages: a Tamil question can find the Hindi soybean guide. Free, works offline, same result every run |
 | OCR | Tesseract 5 (English, Hindi, Marathi) | The 2025 circular is a scanned image, and the Hindi and Marathi PDFs have a broken text layer (see DATA_QUALITY.md) |
-| Photo | OpenCV quality check, then `gemma4` (vision model on Sarvam) | The brightness/blur check is free and catches bad photos before any AI runs. PlantVillage has no soybean rust class, so a vision-language model fits better than a fixed classifier. Low confidence goes to an expert |
+| Photo | Brightness and sharpness check (Pillow and NumPy), then `gemma4` (vision model on Sarvam) | The quality check is free, takes milliseconds and catches bad photos before any model runs. PlantVillage has no soybean rust class, so a vision-language model fits better than a fixed classifier. It only fills in a fixed form (crop, symptoms, what it may be, how sure); the crop health agent checks that against the guide, and low confidence goes to an expert. ₹35 / ₹90 per million tokens, about ₹0.02 a photo |
 | Vector store | pgvector inside the same Postgres | One database to run, and search can filter on "current version only" |
 
 If speech to text fails, the farmer can type. If text to speech fails, the answer still shows on screen.
@@ -223,7 +224,7 @@ Measured over the latest eval run (51 questions), at Sarvam's pay-as-you-go pric
 | Text to speech | 286 characters per answer (₹2 per 1000) | ₹0.57 |
 | **Voice question with a spoken answer** | | **about ₹0.65** |
 
-A typed question with a text-only answer costs about ₹0.05. Hosting comes on top; my rough figure is about ₹0.10 a question, to be firmed up with the Terraform setup. My first estimate was ₹0.95; the LLM turned out cheaper than I assumed, because most questions need two or three short calls. Speech output is nearly 90% of the cost, which is one more reason to keep answers short. The real farmer's question will be longer than the eval's synthetic audio, but at ₹0.49 a minute that hardly moves the total. EVALUATION.md has the full table.
+A typed question with a text-only answer costs about ₹0.05. Hosting comes on top; my rough figure is about ₹0.10 a question, to be firmed up with the Terraform setup. My first estimate was ₹0.95; the LLM turned out cheaper than I assumed, because most questions need two or three short calls. A photo adds one gemma4 call, about ₹0.02 (measured on the test images: around 400 tokens), and a bad photo stops there. Speech output is nearly 90% of the cost, which is one more reason to keep answers short. The real farmer's question will be longer than the eval's synthetic audio, but at ₹0.49 a minute that hardly moves the total. EVALUATION.md has the full table.
 
 ### Engineering plan
 

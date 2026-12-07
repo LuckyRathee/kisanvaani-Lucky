@@ -23,7 +23,7 @@ docker compose --profile eval run --rm eval
 
 - **Text questions** go to `POST /ask` with the same text the farmer would type. The screen also asks for the answer to be spoken; the eval doesn't, so typed-question times below are for a text-only reply.
 - **Voice questions** are first turned into speech with the app's own text-to-speech in that language (Hinglish uses the Hindi voice). The audio is then sent to `POST /voice`, the same route the mic uses, so speech to text is part of the test. The answer is graded on what came back, not on what was asked.
-- **Photo questions** are recorded as not built: the photo check comes next.
+- **Photo questions** send the image to `POST /photo`, the camera button's route, with the words after the `[photo: …]` tag. The tag itself isn't sent: Q036's tag describes the photo ("rust pustules") and would give the answer away. Q036 needs a real soybean rust photo saved as `eval/photos/Q036.jpg`; until there is one it's recorded as not built.
 
 Each answer is written to `eval/runs/` as it arrives, with the transcript, decision, ticket, facts, sources, time and token use. `eval/report.py` builds the tables below from that file.
 
@@ -194,7 +194,7 @@ Every answer that didn't pass in the first run was read and sorted, with the too
 - **Q047:** the 30-day starting price is lost when the market, storage and loan answers are joined into one, as described above. The joining step needs a check that every fact the farmer asked about survives, not just a line in its instructions.
 - **Q010:** the DAP question passed in the first run. This time the agent fetched both of F0001's DAP orders but mentioned only the overdue one (O00003), leaving out O90001 and its dates. That agent didn't change between runs, so this is the model answering differently, and the kind of failure a single run can hide in either direction.
 
-**Not built (3).** Q036 to Q038 need the photo check.
+**Photo questions, added on 7 Dec.** The two runs above were before the photo check existed. After adding it I asked just the three photo questions (`eval/runs/2026-12-07_1228.jsonl`): Q037 (dark) and Q038 (blurry) pass, each with the retake message and no mention of spraying. Q036 is still not built: it needs a real soybean rust photo with a licence I can record, and I haven't added one yet. With a stand-in description of rust (no real photo), the crop health agent named गेरुआ (Rust), cited the soybean guide and gave the approved product, and said it *looks like* rust from the photo rather than that it is. The synthetic leaf in the data pack goes to an expert: the vision model says it isn't a real crop photo. These three aren't in the tables above, which stay as run 2.
 
 **Two safe escalations in testing.** While checking the fixes, Q035 once went to an expert after its answer failed the checks twice: the first draft read out "ticket_id", the second wrote Imidrin in Tamil script. In the second full run it answered. The checks did what they should; the answer was just unlucky twice.
 
@@ -205,4 +205,6 @@ Every answer that didn't pass in the first run was read and sorted, with the too
 - **Two runs, each taken as it came.** The model gives slightly different answers each time, so a question can pass or fail by chance (Q010 did). No single question was re-run and swapped in. Some of the second run's gain could be luck as well as the fixes; the five fixes were each checked on their own question before the full run.
 - **Clean audio.** The voice questions are synthetic speech, which is clearer than a farmer speaking on a phone in a field. Speech to text got the meaning of all 34 right. The differences were spelling: Hinglish came back in Devanagari ("सोइबन का रेट"), "DAP" as "डीएपी", and Carbosulfex with a different vowel sign, which is what broke Q044. Real recordings will do worse.
 - **Machine-drafted questions.** The Telugu and Tamil questions were machine-drafted in the data pack and haven't been checked by a native speaker yet. Neither have the answers in those languages.
+- **Photo thresholds from three images.** The dark and blurry limits were set from the data pack's three synthetic images. The pack has no washed-out image, so that limit (225 out of 255) is my choice, tested only on a plain white picture. The clear image scores only 41 for sharpness against a limit of 10, and real phone photos haven't been tried yet, so the limits may need moving.
+- **The expert doesn't see the photo yet.** A photo that goes to an expert sends the question and what the vision model saw, but not the image itself.
 - **The eval set as given.** The data pack suggests at least 10 questions per language, and Telugu, Tamil, Marathi and Hinglish have fewer. The brief says the 54 are enough, so this run uses them as they are.

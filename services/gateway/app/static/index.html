@@ -101,6 +101,8 @@
   .typebar input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 17px; height: 44px; }
   .send { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--grass); color: var(--on-grass); display: grid; place-items: center; flex: none; }
   .send:disabled { opacity: .45; cursor: default; }
+  .cam { width: 44px; height: 44px; border-radius: 50%; border: 0; background: transparent; color: var(--muted); display: grid; place-items: center; flex: none; }
+  .cam:hover { color: var(--grass); background: var(--grass-soft); }
 
   .section-title { font-size: 13px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin: 26px 0 10px; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -236,6 +238,11 @@
 
     <form class="typebar" id="typeForm">
       <input id="q" autocomplete="off" enterkeyhint="send" aria-label="Question">
+      <!-- a photo of the crop; any words typed in the box go with it -->
+      <input id="photoFile" type="file" accept="image/*" capture="environment" hidden>
+      <button class="cam" id="camBtn" type="button" aria-label="Photo">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+      </button>
       <button class="send" id="sendBtn" type="submit" aria-label="Ask">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>
       </button>
@@ -300,31 +307,31 @@
 // from the server already in the right language.
 // ---------------------------------------------------------------------------
 const UI = {
-  en: { hello: "Hello", tap: "Tap and ask your question", tapSub: "Tap again when you're done",
+  en: { photo: "Photo of my crop", hello: "Hello", tap: "Tap and ask your question", tapSub: "Tap again when you're done",
         listening: "Listening… tap to send", thinking: "Finding the answer…", type: "Or type your question",
         asked: "You asked:", heard: "We heard:", listen: "Listen", pause: "Pause", sources: "Where this comes from",
         expert: "Sent to an expert. Ticket", examples: "Try asking", earlier: "Earlier questions",
         noMic: "The microphone isn't available. You can type your question instead.",
         failed: "Something went wrong. Please try again.", heardNothing: "We couldn't hear that. Please try again." },
-  hi: { hello: "नमस्ते", tap: "दबाइए और अपना सवाल पूछिए", tapSub: "पूरा होने पर फिर से दबाइए",
+  hi: { photo: "मेरी फसल की फ़ोटो", hello: "नमस्ते", tap: "दबाइए और अपना सवाल पूछिए", tapSub: "पूरा होने पर फिर से दबाइए",
         listening: "सुन रहे हैं… भेजने के लिए दबाइए", thinking: "जवाब ढूँढ रहे हैं…", type: "या अपना सवाल लिखिए",
         asked: "आपने पूछा:", heard: "हमने सुना:", listen: "सुनिए", pause: "रोकिए", sources: "यह जानकारी कहाँ से है",
         expert: "विशेषज्ञ को भेजा गया। टिकट", examples: "ऐसे पूछिए", earlier: "पिछले सवाल",
         noMic: "माइक नहीं मिला। आप सवाल लिख सकते हैं।",
         failed: "कुछ गड़बड़ हो गई। फिर से कोशिश कीजिए।", heardNothing: "आवाज़ साफ़ नहीं आई। फिर से कोशिश कीजिए।" },
-  mr: { hello: "नमस्कार", tap: "दाबा आणि तुमचा प्रश्न विचारा", tapSub: "बोलून झाल्यावर पुन्हा दाबा",
+  mr: { photo: "माझ्या पिकाचा फोटो", hello: "नमस्कार", tap: "दाबा आणि तुमचा प्रश्न विचारा", tapSub: "बोलून झाल्यावर पुन्हा दाबा",
         listening: "ऐकत आहे… पाठवण्यासाठी दाबा", thinking: "उत्तर शोधत आहे…", type: "किंवा तुमचा प्रश्न लिहा",
         asked: "तुम्ही विचारले:", heard: "आम्ही ऐकले:", listen: "ऐका", pause: "थांबवा", sources: "ही माहिती कुठून आली",
         expert: "तज्ज्ञाकडे पाठवले. तिकीट", examples: "असे विचारा", earlier: "आधीचे प्रश्न",
         noMic: "माइक उपलब्ध नाही. तुम्ही प्रश्न लिहू शकता.",
         failed: "काहीतरी चुकले. पुन्हा प्रयत्न करा.", heardNothing: "आवाज नीट आला नाही. पुन्हा प्रयत्न करा." },
-  te: { hello: "నమస్కారం", tap: "నొక్కి మీ ప్రశ్న అడగండి", tapSub: "పూర్తయ్యాక మళ్ళీ నొక్కండి",
+  te: { photo: "నా పంట ఫోటో", hello: "నమస్కారం", tap: "నొక్కి మీ ప్రశ్న అడగండి", tapSub: "పూర్తయ్యాక మళ్ళీ నొక్కండి",
         listening: "వింటున్నాను… పంపడానికి నొక్కండి", thinking: "సమాధానం వెతుకుతున్నాను…", type: "లేదా మీ ప్రశ్న టైప్ చేయండి",
         asked: "మీరు అడిగింది:", heard: "మేము విన్నది:", listen: "వినండి", pause: "ఆపండి", sources: "ఈ సమాచారం ఎక్కడి నుంచి",
         expert: "నిపుణుడికి పంపబడింది. టికెట్", examples: "ఇలా అడగండి", earlier: "ముందటి ప్రశ్నలు",
         noMic: "మైక్ అందుబాటులో లేదు. మీరు ప్రశ్న టైప్ చేయవచ్చు.",
         failed: "ఏదో పొరపాటు జరిగింది. మళ్ళీ ప్రయత్నించండి.", heardNothing: "వినిపించలేదు. మళ్ళీ ప్రయత్నించండి." },
-  ta: { hello: "வணக்கம்", tap: "அழுத்தி உங்கள் கேள்வியைக் கேளுங்கள்", tapSub: "முடிந்ததும் மீண்டும் அழுத்துங்கள்",
+  ta: { photo: "என் பயிரின் புகைப்படம்", hello: "வணக்கம்", tap: "அழுத்தி உங்கள் கேள்வியைக் கேளுங்கள்", tapSub: "முடிந்ததும் மீண்டும் அழுத்துங்கள்",
         listening: "கேட்கிறேன்… அனுப்ப அழுத்துங்கள்", thinking: "பதிலைத் தேடுகிறேன்…", type: "அல்லது உங்கள் கேள்வியை எழுதுங்கள்",
         asked: "நீங்கள் கேட்டது:", heard: "நாங்கள் கேட்டது:", listen: "கேளுங்கள்", pause: "நிறுத்து", sources: "இந்தத் தகவல் எங்கிருந்து",
         expert: "நிபுணரிடம் அனுப்பப்பட்டது. டிக்கெட்", examples: "இப்படிக் கேளுங்கள்", earlier: "முந்தைய கேள்விகள்",
@@ -344,7 +351,7 @@ const MAX_SECONDS = 25;
 
 const $ = id => document.getElementById(id);
 let session = null, lang = "en", t = UI.en;
-let rec = null, chunks = [], stopTimer = null, tick = null, busy = false;
+let rec = null, chunks = [], stopTimer = null, tick = null, busy = false, photoLabel = "";
 const past = [];
 
 // a page refresh keeps you logged in for this tab only
@@ -486,6 +493,20 @@ $("mic").addEventListener("click", async () => {
 // ---------------------------------------------------------------------------
 $("typeForm").addEventListener("submit", e => { e.preventDefault(); ask($("q").value.trim()); });
 
+$("camBtn").addEventListener("click", () => { if (!busy) $("photoFile").click(); });
+$("photoFile").addEventListener("change", () => {
+  const file = $("photoFile").files[0];
+  $("photoFile").value = "";
+  if (!file || busy) return;
+  const words = $("q").value.trim();
+  const form = new FormData();
+  form.append("file", file, file.name || "photo.jpg");
+  form.append("text", words);
+  form.append("speak", "true");
+  photoLabel = words ? "" : t.photo;
+  send("/photo", { body: form }, words || t.photo);
+});
+
 function ask(text) {
   if (!text || busy) return;
   send("/ask", { headers: { "content-type": "application/json" }, body: JSON.stringify({ text, speak: true }) }, text);
@@ -540,7 +561,9 @@ function showStatus(text) {
 
 function showAnswer(a) {
   resetCard();
-  const question = a.transcript || a.question || "";
+  // a photo sent with no words: show "photo of my crop", not the stand-in question
+  const question = a.transcript || (a.photo && photoLabel) || a.question || "";
+  photoLabel = "";
   $("askedRow").classList.toggle("hidden", !question);
   $("askedLabel").textContent = a.transcript ? t.heard : t.asked;
   $("askedText").textContent = question;

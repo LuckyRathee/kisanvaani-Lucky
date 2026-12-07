@@ -143,7 +143,7 @@ def build(recs: list[dict], run_name: str, commit: str) -> str:
               f"| **Voice question with a spoken answer** | **₹{statistics.mean(llm) + statistics.mean(stt) + statistics.mean(tts):.2f}** | |",
               f"| Typed question, text only | ₹{statistics.mean(llm):.3f} | |", "",
               f"Sarvam pay-as-you-go prices, without GST: speech to text ₹{STT_RS_PER_MIN} a minute, "
-              f"text to speech ₹{TTS_RS_PER_1000_CHARS:g} per 1000 characters, LLM ₹10 / ₹25 per million tokens in / out. "
+              f"text to speech ₹{TTS_RS_PER_1000_CHARS:g} per 1000 characters, LLM ₹10 / ₹25 per million tokens in / out, and ₹35 / ₹90 for gemma4 on photos (counted in the LLM line). "
               "Hosting isn't included. The question audio made for this eval isn't included either: a farmer speaks it. "
               "The averages include refused and blocked questions, which use few or no LLM calls and a short fixed reply, "
               "so a question that gets a full answer costs a little more than the average.", ""]

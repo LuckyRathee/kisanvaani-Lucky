@@ -2,8 +2,10 @@
 
 - POST /stt  (multipart: file)       -> {transcript, lang}
 - POST /tts  {text, lang}            -> {audio_b64, format}
+- POST /photo (multipart: file)      -> {ok, problem} or {ok, finding, usage}
 
-Kept as its own service so the speech provider can be swapped without
+Everything that turns what the farmer gives us (a recording, a photo) into
+text, kept as its own service so the providers can be swapped without
 touching the agents.
 """
 import json
@@ -15,6 +17,8 @@ import httpx
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from pydantic import BaseModel
 
+from app import photo
+
 BASE = "https://api.sarvam.ai"
 log = logging.getLogger("speech")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
@@ -22,6 +26,7 @@ app = FastAPI(title="KisanVaani speech")
 client = httpx.AsyncClient(base_url=BASE, timeout=60)
 
 MAX_AUDIO_BYTES = 5_000_000          # about 30 seconds of browser audio; longer needs the batch API
+MAX_PHOTO_BYTES = 12_000_000         # a full-size phone photo; it's shrunk before the model sees it
 
 # Words the speech model should expect: mandis, crops, inputs, product names.
 KEYTERMS = ["Indore", "Ujjain", "Lasalgaon", "Niphad", "Warangal", "Thanjavur", "Erode", "Sanwer", "Nashik",
@@ -85,3 +90,30 @@ async def tts(body: Speak):
         log.warning("tts failed %s: %s", r.status_code, r.text[:300])
         raise HTTPException(502, "text to speech failed")
     return {"audio_b64": r.json()["audios"][0], "format": "mp3", "chars": len(body.text)}
+
+
+@app.post("/photo")
+async def check_photo(file: UploadFile = File(...)):
+    data = await file.read()
+    if not data:
+        raise HTTPException(400, "no photo")
+    if len(data) > MAX_PHOTO_BYTES:
+        raise HTTPException(413, "photo too large")
+    try:
+        img = photo.open_image(data)
+    except photo.NotAPhoto as e:
+        raise HTTPException(400, str(e))
+    stats = photo.measure(img)
+    bad = photo.problem(stats)
+    log.info("photo %dx%d %s -> %s", img.width, img.height, stats, bad or "ok")
+    if bad:
+        return {"ok": False, "problem": bad, "stats": stats}
+    try:
+        finding, usage = await photo.describe(client, photo.for_model(img))
+    except (httpx.HTTPError, ValueError, KeyError) as e:
+        # the model couldn't look at it: an expert will, so say we're not sure
+        log.warning("photo model failed: %s", e)
+        finding, usage = {"is_crop_photo": True, "crop": "unknown", "part": "other", "symptoms": "",
+                          "looks_like": "unclear", "confidence": "low", "error": True}, {}
+    log.info("photo finding: %s", finding)
+    return {"ok": True, "finding": finding, "stats": stats, "usage": usage}

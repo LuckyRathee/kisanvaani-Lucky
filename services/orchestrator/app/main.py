@@ -1,6 +1,6 @@
 """orchestrator: turns a question (text) into a checked answer with sources.
 
-POST /ask  {text, lang?}  with the caller's login token.
+POST /ask  {text, lang?, photo?}  with the caller's login token.
 Returns the answer text, the line to speak, facts, sources, ticket, cost.
 """
 import logging
@@ -107,8 +107,9 @@ def source_line(sources: list[str], as_of: list | None, lang: str) -> str:
 
 
 class Ask(BaseModel):
-    text: str
+    text: str = ""
     lang: str | None = None
+    photo: dict | None = None      # the speech service's check of an attached photo
 
 
 @app.get("/health")
@@ -120,11 +121,12 @@ def health():
 async def ask(body: Ask, authorization: str | None = Header(default=None)):
     user, token = user_from(authorization)
     text = body.text.strip()[:1000]
-    if not text:
+    if not text and body.photo is None:
         raise HTTPException(400, "empty question")
-    lang = pick_language(text, body.lang, user.get("lang"))
+    # a photo with no words: answer in the language of the farmer's profile
+    lang = pick_language(text, body.lang or (None if text else user.get("lang")), user.get("lang"))
     try:
-        out = await orchestrator.answer(text, lang, user, token, say)
+        out = await orchestrator.answer(text, lang, user, token, say, photo=body.photo)
     except httpx.HTTPError as e:
         # a service or the LLM is down: say so plainly, never guess
         log.warning("failed: %s", e)
