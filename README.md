@@ -15,7 +15,7 @@ cp .env.example .env      # then put your Sarvam key in .env
 docker compose up --build
 ```
 
-The first start takes a few minutes longer: it downloads the embedding model (about 2.3 GB, kept in a Docker volume) and reads and OCRs the documents. Later starts skip documents that haven't changed.
+The first start takes a few minutes longer: it downloads the embedding model (about 2.3 GB, kept in a Docker volume) and reads and OCRs the documents. Later starts skip documents that haven't changed. I tested this from a fresh clone on 7 Dec, following these steps exactly with empty volumes: it was ready in about 7 minutes on my laptop, and 9 eval questions across voice, text, photo, safety and privacy all passed. Docker already had the Python packages cached, so on a new machine the first build takes longer.
 
 Then open http://localhost:8080 and log in with a farmer ID like `F0001` or a staff ID like `S001`. The demo PIN is in `.env` (`DEMO_PIN`).
 
